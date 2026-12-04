@@ -24,6 +24,8 @@ export interface ProgressInfo {
 export type OutputFormat = 'mp4' | 'ts' | 'fmp4';
 
 export interface RecordingOptions {
+  videoOnly?: boolean;
+  audioOnly?: boolean;
   duration?: number | null;
   format?: OutputFormat;
   cookies?: string;

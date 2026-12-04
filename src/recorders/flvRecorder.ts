@@ -3,11 +3,11 @@ import * as path from 'path';
 import { Logger } from '../utils/logger.js';
 import {
   BaseRecorder,
-  BaseRecorderOptions,
-  RecordingStatus,
-  ProgressInfo,
-  OutputFormat,
-  RecordingOptions,
+  type BaseRecorderOptions,
+  type RecordingStatus,
+  type ProgressInfo,
+  type OutputFormat,
+  type RecordingOptions,
 } from './baseRecorder.js';
 import {
   getStreamInputOptions,
@@ -20,7 +20,7 @@ export interface FlvRecorderOptions extends BaseRecorderOptions {
   onProgress?: (progress: ProgressInfo) => void;
 }
 
-export { ProgressInfo, RecordingOptions, OutputFormat, RecordingStatus };
+export type { ProgressInfo, RecordingOptions, OutputFormat, RecordingStatus };
 
 /**
  * FLV 录制模块

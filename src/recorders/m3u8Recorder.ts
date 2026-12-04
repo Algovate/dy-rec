@@ -3,10 +3,10 @@ import * as path from 'path';
 import { Logger } from '../utils/logger.js';
 import {
   BaseRecorder,
-  BaseRecorderOptions,
-  RecordingStatus,
-  ProgressInfo,
-  RecordingOptions,
+  type BaseRecorderOptions,
+  type RecordingStatus,
+  type ProgressInfo,
+  type RecordingOptions,
 } from './baseRecorder.js';
 import {
   getHlsInputOptions,
@@ -19,7 +19,7 @@ export interface M3u8RecorderOptions extends BaseRecorderOptions {
   onProgress?: (progress: ProgressInfo) => void;
 }
 
-export { ProgressInfo, RecordingOptions, RecordingStatus };
+export type { ProgressInfo, RecordingOptions, RecordingStatus };
 
 /**
  * M3U8/HLS 录制模块
