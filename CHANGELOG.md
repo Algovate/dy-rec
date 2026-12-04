@@ -1,32 +1,34 @@
 # Changelog
 
-本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
+本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
 ## [Unreleased]
 
 ### Changed
 
-- 重构：下载管线拆分为 `retry` / `transfer` / `browserSession` / `metadata` 模块，CLI 命令注册拆分为 `cli/commands/*`；对外行为不变。
+- 重构：下载管线拆分为 `retry` / `transfer` / `browserSession` / `metadata` 模块，CLI 命令注册拆分为 `cli/commands/*`，对外行为不变。
+- 文档：整体重写，按「快速开始 → 录制 → 下载 → 配置 → 故障排除 → 开发 → 契约」组织。
 
 ## [0.2.0] - 2026-12-04
 
 ### Added
 
-- **下载画质档位**：`download -q/--quality`（`origin` / `uhd` / `hd` / `sd` / `ld`），默认选择最高分辨率；缺少满足上限的档位时退到最低可用档。
-- **分阶段重试**：获取播放信息与下载媒体分别重试，指数退避 + 抖动；`--retries`（0-10，默认 2）；媒体传输支持 `Range` 断点续传。
-- **静默与输出流规范**：`--quiet` 只在 stdout 输出最终路径，进度与日志全部走 stderr。
-- **Cookie 支持**：`download` 支持 `--cookies` / `--cookies-file`，与 `record` 共享来源解析逻辑。
-- **批量下载**：支持多 URL、`--file` 链接列表与 `--concurrency` 并发控制；单条失败不中断。
-- **`doctor` 自检**：检查 Chromium、ffmpeg/ffprobe、CDN 正则与接口契约，`--url` 可做实时探测。
-- **`--json` 输出与退出码**：结构化结果 + 约定退出码（0/1/2/3/4）。
-- **契约 fixture**：`npm run fixture:record` 采集真实响应并脱敏，`test/fixtures/aweme-detail.json` 作为回归基线。
-- **接口契约文档**：`docs/contracts/douyin-web.md`。
+- 下载画质档位：`download -q/--quality`，支持 `origin`、`uhd`、`hd`、`sd`、`ld`，默认最高分辨率。
+- 分阶段重试：获取播放信息与下载媒体分别判定，指数退避 + 抖动，`--retries` 默认 2；媒体传输支持 `Range` 断点续传。
+- 输出流规范：`--quiet` 只在 stdout 输出最终路径，进度与日志走 stderr。
+- Cookie 支持：`download` 支持 `--cookies` / `--cookies-file`，与 `record` 共享解析逻辑。
+- 批量下载：多 URL、`--file` 链接列表、`--concurrency` 并发控制，单条失败不中断。
+- `doctor` 自检：检查 Chromium、ffmpeg / ffprobe、CDN 正则与接口契约，`--url` 可实时探测。
+- `--json` 输出与约定退出码（0 / 1 / 2 / 3 / 4）。
+- 契约 fixture：`npm run fixture:record` 采集真实响应并脱敏，作为回归基线。
+- 接口契约文档：`docs/contracts/douyin-web.md`。
 
 ### Changed
 
-- **FFmpeg 改为按需依赖**：仅在合并独立音轨时强制要求；缺少时普通视频仍可下载，并标记 `verified: false`。
+- FFmpeg 改为按需依赖：仅在合并独立音轨时强制要求，缺少时普通视频仍可下载并标记 `verified: false`。
 - 下载元数据新增 `quality` 与 `verified` 字段。
 - `metadata.version` 改为读取 `package.json`。
+- 补充 `engines.node >= 18`。
 
 ### Security
 
@@ -36,5 +38,5 @@
 
 ### Added
 
-- 抖音直播录制（API / 浏览器 / 混合模式）、FLV 与 HLS 录制、分段与多房间监控。
-- 短视频下载（短链与完整链接）、分离音轨合并、下载元数据。
+- 抖音直播录制：API / 浏览器 / 混合模式，FLV 与 HLS 录制，分段与多房间监控。
+- 短视频下载：短链与完整链接、分离音轨合并、下载元数据。
