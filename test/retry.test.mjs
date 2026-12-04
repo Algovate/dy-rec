@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -6,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { VideoDownloader } from '../dist/download/videoDownloader.js';
+import { ffmpegBinary } from '../dist/utils/binaries.js';
 import { AppError } from '../dist/utils/errors.js';
 
 async function fixture(t, handler) {
@@ -58,6 +60,53 @@ test('retries transient transfer failures and eventually succeeds', { timeout: 1
   assert.equal(await readFile(file, 'utf8'), 'dy-rec-ok');
   assert.equal(attempts, 3);
 });
+
+test(
+  'retries transient audio failures without requesting the completed video again',
+  {
+    timeout: 10000,
+    skip: spawnSync(ffmpegBinary(), ['-version']).status !== 0 && 'FFmpeg is required',
+  },
+  async (t) => {
+    const requests = [];
+    const video = execFileSync(ffmpegBinary(), [
+      '-v', 'error', '-f', 'lavfi', '-i', 'color=size=64x64:rate=10',
+      '-t', '1', '-c:v', 'mpeg4', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+    ]);
+    const audio = execFileSync(ffmpegBinary(), [
+      '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=500',
+      '-t', '1', '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+    ]);
+    let audioAttempts = 0;
+    const { directory, url } = await fixture(t, (request, response) => {
+      requests.push(request.url);
+      if (request.headers.range) {
+        response.writeHead(416, { 'Content-Range': `bytes */${video.length}` }).end();
+      } else if (request.url === '/video') {
+        response.end(video);
+      } else if (++audioAttempts === 1) {
+        response.writeHead(500).end();
+      } else {
+        response.end(audio);
+      }
+    });
+
+    const downloader = new VideoDownloader({ retries: 1, timeout: 5000 });
+    t.mock.method(downloader, 'captureVideoUrl', async (pageUrl) => ({
+      videoId: '123',
+      videoUrl: url + '/video',
+      audioUrl: url + '/audio',
+      finalUrl: pageUrl,
+      verified: true,
+    }));
+
+    const output = join(directory, 'clip.mp4');
+    const result = await downloader.download(url + '/page', output);
+    assert.equal(result.success, true, result.error);
+    assert.ok((await readFile(output)).length > 0);
+    assert.deepEqual(requests, ['/video', '/audio', '/audio']);
+  }
+);
 
 test('does not retry client errors such as 403', { timeout: 10000 }, async (t) => {
   let attempts = 0;

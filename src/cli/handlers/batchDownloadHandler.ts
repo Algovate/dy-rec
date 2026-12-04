@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import pLimit from 'p-limit';
 import { DEFAULT_MAX_CONCURRENT_TASKS } from '../../constants.js';
 import {
+  AppError,
   EXIT_CODE_BY_ERROR,
   classifyDownloadError,
   getErrorMessage,
@@ -62,20 +63,27 @@ export async function readUrlList(file: string): Promise<string[]> {
     .filter((line) => line.length > 0 && !line.startsWith('#'));
 }
 
+export async function resolveDownloadTargets(urls: string[], file?: string): Promise<string[]> {
+  const fromFile = file ? await readUrlList(file) : [];
+  return [...urls, ...fromFile];
+}
+
 /**
  * 批量下载：默认并发 5，单条失败不中断，返回汇总；存在失败时抛出携带汇总的错误。
  */
 export async function downloadMany(options: BatchDownloadOptions): Promise<BatchSummary> {
   const { urls, file, concurrency, output, ...shared } = options;
 
-  const fromFile = file ? await readUrlList(file) : [];
-  const targets = [...urls, ...fromFile];
+  const targets = await resolveDownloadTargets(urls, file);
 
   if (!targets.length) {
-    throw new Error('未提供视频链接：可传入一个或多个 URL，或用 --file 指向链接列表');
+    throw new AppError(
+      '未提供视频链接：可传入一个或多个 URL，或用 --file 指向链接列表',
+      'INVALID_INPUT'
+    );
   }
   if (output && targets.length > 1) {
-    throw new Error('--output 只能用于单个链接；批量下载请使用 --outdir');
+    throw new AppError('--output 只能用于单个链接；批量下载请使用 --outdir', 'INVALID_INPUT');
   }
 
   const limit = pLimit(Math.max(1, concurrency ?? DEFAULT_MAX_CONCURRENT_TASKS));

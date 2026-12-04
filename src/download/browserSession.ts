@@ -36,23 +36,28 @@ export async function openBrowserSession({
 }: BrowserSessionOptions): Promise<BrowserSession> {
   const launchOptions: PuppeteerLaunchOptions = { headless, args: LAUNCH_ARGS };
   const browser = await puppeteer.launch(launchOptions);
-  const page = await browser.newPage();
+  try {
+    const page = await browser.newPage();
 
-  await page.setUserAgent(userAgent);
-  await page.setViewport({ width: 1920, height: 1080 });
+    await page.setUserAgent(userAgent);
+    await page.setViewport({ width: 1920, height: 1080 });
 
-  // 注入 Cookie（若提供），使受限/需登录的视频也能拿到 detail 响应
-  if (cookies) {
-    const cookieParams = parseCookieHeader(cookies).map((pair) => ({
-      name: pair.name,
-      value: pair.value,
-      domain: '.douyin.com',
-      path: '/',
-    }));
-    if (cookieParams.length) await page.setCookie(...cookieParams);
+    // 注入 Cookie（若提供），使受限/需登录的视频也能拿到 detail 响应
+    if (cookies) {
+      const cookieParams = parseCookieHeader(cookies).map((pair) => ({
+        name: pair.name,
+        value: pair.value,
+        domain: '.douyin.com',
+        path: '/',
+      }));
+      if (cookieParams.length) await page.setCookie(...cookieParams);
+    }
+
+    return { browser, page };
+  } catch (error) {
+    await closeBrowser(browser).catch(() => undefined);
+    throw error;
   }
-
-  return { browser, page };
 }
 
 export async function closeBrowser(browser: Browser | null): Promise<void> {

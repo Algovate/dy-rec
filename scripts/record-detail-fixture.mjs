@@ -17,33 +17,32 @@ import puppeteer from 'puppeteer';
 const DEFAULT_URL = 'https://v.douyin.com/cjMcPws-aYM/';
 const DEFAULT_OUT = 'test/fixtures/aweme-detail.json';
 const DETAIL_PATH = '/aweme/v1/web/aweme/detail/';
-const CDN_HOST = /^https:\/\/v\d+-web[a-z]*\.douyinvod\.com/;
+const CDN_HOST = /^https:\/\/v\d+-web[a-z]*\.douyinvod\.com$/;
 
 const pageUrl = process.argv[2] || DEFAULT_URL;
 const outputPath = process.argv[3] || DEFAULT_OUT;
 
 let assetCounter = 0;
 function normalizeUrl(value) {
-  if (typeof value !== 'string') return value;
-  let parsed;
-  try {
-    parsed = new URL(value);
-  } catch {
-    return value;
+  const index = ++assetCounter;
+  if (typeof value === 'string') {
+    try {
+      const parsed = new URL(value);
+      if (CDN_HOST.test(parsed.origin)) {
+        const kind = parsed.pathname.includes('audio') ? 'audio' : 'video';
+        return `${parsed.origin}/${kind}/placeholder-${index}`;
+      }
+    } catch {
+      // Invalid and relative URLs also get placeholders.
+    }
   }
-  if (!CDN_HOST.test(value)) {
-    if (parsed.protocol !== 'https:') return value;
-    return `https://example.invalid/asset/${++assetCounter}`;
-  }
-  const kind = parsed.pathname.includes('audio') ? 'audio' : 'video';
-  return `${parsed.origin}/${kind}/placeholder-${++assetCounter}`;
+  return `https://example.invalid/asset/${index}`;
 }
 
 function normalizeList(urlList) {
-  if (!urlList) return urlList;
   if (Array.isArray(urlList)) return urlList.map(normalizeUrl);
   return Object.fromEntries(
-    Object.entries(urlList).map(([key, value]) => [key, normalizeUrl(value)])
+    Object.values(urlList).map((value, index) => [index, normalizeUrl(value)])
   );
 }
 
@@ -78,7 +77,6 @@ function buildFixture(payload) {
   return {
     _meta: {
       capturedAt: new Date().toISOString(),
-      sourcePage: pageUrl,
       note: '真实响应经脱敏：仅保留解析依赖字段，URL 已替换为占位路径',
     },
     aweme_detail: { aweme_id: '7000000000000000001', video: fixtureVideo },

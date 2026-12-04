@@ -64,7 +64,7 @@ export async function downloadVideo(options: DownloadOptions): Promise<DownloadR
     } else if (output) {
       const relativePath = path.normalize(output);
       if (relativePath === '..' || relativePath.startsWith(`..${path.sep}`)) {
-        throw new Error('相对输出路径必须位于 --outdir 内');
+        throw new AppError('相对输出路径必须位于 --outdir 内', 'INVALID_INPUT');
       }
       destination = path.join(outdir, relativePath);
     }

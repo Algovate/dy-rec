@@ -2,6 +2,7 @@ import { Option, type Command } from 'commander';
 import {
   BatchDownloadError,
   downloadMany,
+  resolveDownloadTargets,
   type BatchDownloadOptions,
   type BatchSummary,
 } from '../handlers/batchDownloadHandler.js';
@@ -23,7 +24,7 @@ export function registerDownloadCommand(program: Command): void {
     .command('download')
     .aliases(['d', 'get'])
     .description('Download a Douyin video (short video/VOD)')
-    .argument('<urls...>', 'Douyin video URL(s) (short link or full URL)')
+    .argument('[urls...]', 'Douyin video URL(s) (short link or full URL)')
     .option(
       '-o, --output <file>',
       'Output file path (single URL only; relative paths are under --outdir)',
@@ -68,32 +69,32 @@ export function registerDownloadCommand(program: Command): void {
           cookiesFile?: string;
         }
       ) => {
-        const { cookiesFile, json, ...batchOptions } = options;
-        const cookies = await resolveCookieHeader({ cookies: options.cookies, cookiesFile });
+        const { cookies: inlineCookies, cookiesFile, file, json, ...batchOptions } = options;
+        let targets = urls;
 
         try {
-          const summary = await downloadMany({ ...batchOptions, urls, cookies, json });
+          targets = await resolveDownloadTargets(urls, file);
+          const cookies = await resolveCookieHeader({ cookies: inlineCookies, cookiesFile });
+          const summary = await downloadMany({ ...batchOptions, urls: targets, cookies, json });
           if (json) writeJson(summary);
         } catch (error) {
           if (!json) throw error;
 
-          const summary: BatchSummary =
-            error instanceof BatchDownloadError
-              ? error.summary
-              : {
-                  total: urls.length,
-                  succeeded: 0,
-                  failed: urls.length,
-                  results: urls.map((url) => ({
-                    url,
-                    success: false,
-                    error: getErrorMessage(error),
-                    code: classifyDownloadError(error),
-                  })),
-                };
-          writeJson(summary);
-          process.exitCode =
-            error instanceof BatchDownloadError ? error.exitCode : getExitCode(error);
+          if (error instanceof BatchDownloadError) {
+            writeJson(error.summary);
+            process.exitCode = error.exitCode;
+            return;
+          }
+
+          const failure = { error: getErrorMessage(error), code: classifyDownloadError(error) };
+          const summary: BatchSummary = {
+            total: targets.length,
+            succeeded: 0,
+            failed: targets.length,
+            results: targets.map((url) => ({ url, success: false, ...failure })),
+          };
+          writeJson(targets.length ? summary : { ...summary, ...failure });
+          process.exitCode = getExitCode(error);
         }
       }
     );

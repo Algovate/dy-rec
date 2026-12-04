@@ -150,10 +150,7 @@ export class VideoDownloader {
       let fileSize: number;
       try {
         Logger.verbose('[VideoDownloader] 正在下载视频...');
-        fileSize = await withRetry(() => this.saveVideo(captureResult, outputPath, temporaryDir), {
-          attempts: this.retries,
-          phase: 'transfer',
-        });
+        fileSize = await this.saveVideo(captureResult, outputPath, temporaryDir);
       } finally {
         await fs.promises.rm(temporaryDir, { recursive: true, force: true });
       }
@@ -237,31 +234,48 @@ export class VideoDownloader {
     outputPath: string,
     temporaryDir: string
   ): Promise<number> {
-    const videoPath = path.join(temporaryDir, 'video.mp4');
-    await this.downloadFile(video.videoUrl, videoPath);
+    const completedTracks = new Set<string>();
+    const downloadTrack = async (url: string, trackPath: string): Promise<void> => {
+      if (completedTracks.has(trackPath)) return;
+      await this.downloadFile(url, trackPath);
+      completedTracks.add(trackPath);
+    };
 
-    let completedPath = videoPath;
-    if (video.audioUrl) {
-      if (!(await hasBinary(ffmpegBinary()))) throw missingBinaryError('ffmpeg');
-      const audioPath = path.join(temporaryDir, 'audio.m4a');
-      await this.downloadFile(video.audioUrl, audioPath);
-      completedPath = path.join(temporaryDir, 'merged.mp4');
-      Logger.info('[VideoDownloader] 正在合并视频和音频...');
-      await muxMedia(videoPath, audioPath, completedPath);
-    }
+    return withRetry(
+      async () => {
+        const videoPath = path.join(temporaryDir, 'video.mp4');
+        await downloadTrack(video.videoUrl, videoPath);
 
+        let completedPath = videoPath;
+        if (video.audioUrl) {
+          if (!(await hasBinary(ffmpegBinary()))) throw missingBinaryError('ffmpeg');
+          const audioPath = path.join(temporaryDir, 'audio.m4a');
+          await downloadTrack(video.audioUrl, audioPath);
+          completedPath = path.join(temporaryDir, 'merged.mp4');
+          Logger.info('[VideoDownloader] 正在合并视频和音频...');
+          await muxMedia(videoPath, audioPath, completedPath);
+        }
+
+        return this.publishVideo(completedPath, outputPath);
+      },
+      { attempts: this.retries, phase: 'transfer' }
+    );
+  }
+
+  private async publishVideo(completedPath: string, outputPath: string): Promise<number> {
     const { size } = await fs.promises.stat(completedPath);
     if (this.overwrite) {
       await fs.promises.rename(completedPath, outputPath);
-    } else {
-      try {
-        await fs.promises.link(completedPath, outputPath);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-          throw outputExistsError(outputPath, error);
-        }
-        throw error;
+      return size;
+    }
+
+    try {
+      await fs.promises.link(completedPath, outputPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw outputExistsError(outputPath, error);
       }
+      throw error;
     }
     return size;
   }

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { resolveMediaSources } from '../dist/download/douyinMedia.js';
 
+import { withRetry } from '../dist/download/retry.js';
+
 const probeFrom = (probes) => async (url) => {
   const probe = probes[url];
   if (!probe) throw new Error('unreachable media');
@@ -92,4 +94,30 @@ test('reports unreadable media when every probe fails', async () => {
     }),
     /读取抖音媒体流失败/
   );
+});
+
+test('stops capture retries when probing establishes contract drift', async () => {
+  const video = { url: 'video', duration: 2, hasVideo: true };
+  const audio = { url: 'audio', duration: 4, hasAudio: true };
+
+  for (const details of [
+    { duration: 3, audioUrls: [], hasSeparateAudio: false },
+    { duration: 2, audioUrls: ['audio'], hasSeparateAudio: true },
+  ]) {
+    let attempts = 0;
+    const capture = () => {
+      attempts += 1;
+      return resolveMediaSources(
+        { ...details, videoId: '1', tracks: [{ url: 'video' }] },
+        'test',
+        5000,
+        { probeAvailable: available, probe: probeFrom({ video, audio }) }
+      );
+    };
+    await assert.rejects(
+      withRetry(capture, { attempts: 2, phase: 'capture', sleep: async () => {} }),
+      { code: 'CONTRACT_DRIFT' }
+    );
+    assert.equal(attempts, 1);
+  }
 });

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -148,4 +150,56 @@ test('metadata version follows package.json', async (t) => {
   );
   const metadata = JSON.parse(await readFile(file + '.json', 'utf8'));
   assert.equal(metadata.version, version);
+});
+
+function runJsonDownload(...args) {
+  const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, 'download', '--json', ...args], {
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.ifError(result.error);
+  return result;
+}
+
+test('loads the targets for file-only batch downloads', async (t) => {
+  const file = join(await tempDir(t), 'urls.txt');
+  const urls = ['https://v.douyin.com/first/', 'https://v.douyin.com/second/'];
+  await writeFile(file, urls.join('\n'));
+
+  const { stdout, status } = runJsonDownload('--file', file, '-o', 'clip.mp4');
+  const summary = JSON.parse(stdout);
+  assert.deepEqual(summary.results.map(({ url }) => url), urls);
+  assert.equal(status, 2);
+  assert.equal(summary.failed, 2);
+});
+
+test('emits structured download errors when reading the Cookie file fails', async (t) => {
+  const url = 'https://v.douyin.com/example/';
+  const missing = join(await tempDir(t), 'missing-cookie.txt');
+  const { stdout, status } = runJsonDownload(url, '--cookies-file', missing);
+  assert.equal(status, 1);
+  const summary = JSON.parse(stdout);
+  assert.equal(summary.failed, 1);
+  assert.equal(summary.results[0].url, url);
+  assert.match(summary.results[0].error, /ENOENT/);
+});
+
+test('returns the invalid-input code for incompatible output arguments', () => {
+  const url = 'https://v.douyin.com/example/';
+  for (const args of [[url, url, '-o', 'clip.mp4'], [url, '-o', '../clip.mp4']]) {
+    const { stdout, status } = runJsonDownload(...args);
+    assert.equal(status, 2);
+    assert.ok(JSON.parse(stdout).results.every(({ code }) => code === 'INVALID_INPUT'));
+  }
+});
+
+test('reports a download argument error when there are no targets', () => {
+  const { stdout, status } = runJsonDownload();
+  assert.equal(status, 2);
+  const summary = JSON.parse(stdout);
+  assert.equal(summary.total, 0);
+  assert.deepEqual(summary.results, []);
+  assert.equal(summary.code, 'INVALID_INPUT');
+  assert.match(summary.error, /--file/);
 });

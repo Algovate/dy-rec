@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DEFAULT_DOWNLOAD_QUALITY, type Quality } from '../constants.js';
 import { hasBinary, ffmpegBinary, ffprobeBinary, missingBinaryError } from '../utils/binaries.js';
+import { AppError } from '../utils/errors.js';
 import { selectTracks } from './quality.js';
 import type { VideoDetails } from './douyinVideoDetails.js';
 
@@ -137,9 +138,11 @@ export async function resolveMediaSources(
     return { videoUrl: videoOnly.url, verified: true };
   }
   if (signal.aborted) throw new Error('检查媒体流超时，请重试或增大 --timeout');
-  if (videoOnly) throw new Error('该视频声明了独立音轨，但无法读取时长匹配的音频流');
   if (probeFailed) throw new Error('读取抖音媒体流失败，请检查网络连接后重试');
-  throw new Error('未找到与作品详情时长匹配的视频流');
+  if (videoOnly) {
+    throw new AppError('该视频声明了独立音轨，但无法读取时长匹配的音频流', 'CONTRACT_DRIFT');
+  }
+  throw new AppError('未找到与作品详情时长匹配的视频流', 'CONTRACT_DRIFT');
 }
 
 export async function muxMedia(

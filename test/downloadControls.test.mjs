@@ -3,6 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import puppeteer from 'puppeteer';
+import { openBrowserSession } from '../dist/download/browserSession.js';
 import { downloadVideo } from '../dist/cli/handlers/downloadHandler.js';
 import { VideoDownloader } from '../dist/download/videoDownloader.js';
 import { Logger } from '../dist/utils/logger.js';
@@ -79,4 +81,20 @@ test('writes only the output path to stdout and records verified/quality in meta
   assert.equal(metadata.verified, true);
   assert.equal(metadata.type, 'download');
   assert.equal(Logger.isQuietEnabled(), false);
+});
+
+test('closes Chromium if creating its download page fails', async (t) => {
+  const error = new Error('Could not create download page');
+  let closed = false;
+  t.mock.method(puppeteer, 'launch', async () => ({
+    newPage: async () => {
+      throw error;
+    },
+    close: async () => {
+      closed = true;
+    },
+  }));
+
+  await assert.rejects(openBrowserSession({ headless: true, userAgent: 'test' }), error);
+  assert.equal(closed, true);
 });

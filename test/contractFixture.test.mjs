@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import puppeteer from 'puppeteer';
 import { test } from 'node:test';
 import { MEDIA_CDN_URL, parseVideoDetails } from '../dist/download/douyinVideoDetails.js';
 import { selectTracks } from '../dist/download/quality.js';
@@ -38,4 +41,63 @@ test('doctor warns instead of failing when the fixture is missing', async () => 
   const missing = await checkContractFixture('test/fixtures/__missing__.json');
   assert.equal(missing.status, 'warn');
   assert.match(missing.detail, /fixture:record/);
+});
+
+test('records a fixture without raw source or media URL secrets', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'dy-rec-fixture-'));
+  const output = join(directory, 'detail.json');
+  const argv = process.argv;
+  process.argv = [
+    ...argv.slice(0, 2),
+    'https://v.douyin.com/source-secret/?token=secret#private',
+    output,
+  ];
+  t.after(() => {
+    process.argv = argv;
+    return rm(directory, { recursive: true, force: true });
+  });
+
+  const urlList = [
+    'https://v26-web.douyinvod.com/video/secret?token=secret',
+    'http://cdn.example.com/secret?token=secret',
+    'relative/secret?token=secret',
+    { url: 'https://example.com/secret' },
+  ];
+  const response = {
+    ok: () => true,
+    url: () => 'https://www.douyin.com/aweme/v1/web/aweme/detail/',
+    json: async () => ({
+      aweme_detail: {
+        video: {
+          play_addr: { url_list: urlList },
+          play_addr_h264: { url_list: { 'secret-key': 'https://v11-weba.douyinvod.com/audio/secret' } },
+        },
+      },
+    }),
+  };
+  t.mock.method(puppeteer, 'launch', async () => ({
+    close: async () => {},
+    newPage: async () => ({
+      setUserAgent: async () => {},
+      goto: async () => {},
+      waitForResponse: async (matches) => {
+        assert.ok(matches(response));
+        return response;
+      },
+    }),
+  }));
+
+  await import('../scripts/record-detail-fixture.mjs');
+  const raw = await readFile(output, 'utf8');
+  assert.doesNotMatch(raw, /secret|private|cdn\.example\.com/);
+  const video = JSON.parse(raw).aweme_detail.video;
+  assert.deepEqual(video.play_addr.url_list, [
+    'https://v26-web.douyinvod.com/video/placeholder-1',
+    'https://example.invalid/asset/2',
+    'https://example.invalid/asset/3',
+    'https://example.invalid/asset/4',
+  ]);
+  assert.deepEqual(video.play_addr_h264.url_list, {
+    0: 'https://v11-weba.douyinvod.com/audio/placeholder-5',
+  });
 });
