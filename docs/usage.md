@@ -12,9 +12,9 @@ node dist/cli.js record 379595210124
 npm run dev 379595210124
 ```
 
-**注意**: 使用 `npm start` 时需要用 `--` 分隔参数：`npm start -- 379595210124`
+**注意**: 以 `-` 开头的参数需用 `--` 分隔（如 `npm start -- --verbose`）；普通位置参数可直接传，如 `npm start 379595210124`。
 
-用 `dy-rec --help` 查看命令列表，用 `dy-rec help <command>` 查看具体选项。全局选项 `-v, --verbose` 开启详细日志，`-V, --version` 显示软件包版本。
+用 `dy-rec --help` 查看命令列表，用 `dy-rec help <command>` 查看具体选项（`dy-rec` 为全局安装后的命令；本文档示例统一用 `node dist/cli.js`）。全局选项 `-v, --verbose` 开启详细日志，`-V, --version` 显示软件包版本。
 
 ## 命令选项
 
@@ -244,4 +244,7 @@ node dist/cli.js download 'https://v.douyin.com/xxxxxx/' -q hd --quiet
 
 # 访问受限视频
 node dist/cli.js download 'https://v.douyin.com/xxxxxx/' --cookies-file ./cookie.txt
+
+# 自动化：输出 JSON（成功/失败都可解析）
+node dist/cli.js download 'https://v.douyin.com/xxxxxx/' --json
 ```

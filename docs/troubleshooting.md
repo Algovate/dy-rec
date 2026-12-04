@@ -2,14 +2,14 @@
 
 ## npm start 参数问题
 
-使用 `npm start` 时需要用 `--` 分隔参数：
+普通位置参数可以直接传给脚本；只有以 `-` 开头的参数需要用 `--` 分隔，否则可能被 npm 自己解析：
 
 ```bash
-# ❌ 错误
-npm start record 379595210124
+# ✅ 位置参数可直接传
+npm start 379595210124
 
-# ✅ 正确
-npm start -- 379595210124
+# ✅ 以 - 开头的参数需要 -- 分隔
+npm start -- --verbose
 
 # ✅ 或直接运行编译后的代码
 node dist/cli.js 379595210124
@@ -52,7 +52,7 @@ tsc src/cli.ts
 
 如果强制使用 `-m api` 模式失败，可能的原因：
 
-1. **需要 Cookie**: 抖音 API 可能有反爬虫机制，需要配置 Cookie
+1. **需要 Cookie**: 抖音 API 有反爬虫机制，且程序不再内置默认 Cookie，`api` 模式必须显式提供
    ```bash
    node dist/cli.js 379595210124 -m api --cookies-file cookie.txt
    ```
@@ -63,12 +63,24 @@ tsc src/cli.ts
 
 **建议**: 使用默认的 `hybrid` 模式，无需额外配置即可正常工作。
 
+## 下载退出码速查
+
+| 退出码 | 可能原因 | 处理 |
+|---|---|---|
+| `0` | 成功 | — |
+| `1` | 网络/HTTP 错误、输出文件已存在、批量混合失败 | 重试；或加 `--overwrite`；看 stderr 中的逐条 `[失败]` |
+| `2` | 参数错误、链接无法解析 | 检查命令选项与链接；短链需完整可访问 |
+| `3` | 缺少 FFmpeg（分离音轨需合并） | 安装 FFmpeg，或设置 `FFMPEG_PATH` / `FFPROBE_PATH` |
+| `4` | 契约漂移：页面有效但读不到播放信息 | 跑 `node dist/cli.js doctor`，必要时重采 fixture |
+
+更多说明见 [使用指南](usage.md#退出码与-json-输出)。
+
 ## 输出路径重复问题
 
-如果遇到 `downloads/downloads/` 这样的重复路径，这通常是因为路径处理问题。确保：
+出现 `downloads/downloads/` 这类重复层级，通常是把相对路径又拼了一次：
 
-1. 配置文件中的 `output.dir` 是相对路径（如 `./downloads`）
-2. 使用最新版本的代码（已修复此问题）
+1. 短视频下载：`--outdir` 只写目录（如 `--outdir downloads`）；`-o` 只写文件名时不要再带目录
+2. 录制：配置文件 `output.dir` 用相对路径（如 `./downloads`），或统一用绝对路径，避免两者混用
 
 ## 录制中断
 

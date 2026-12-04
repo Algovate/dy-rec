@@ -4,14 +4,18 @@
 
 ```
 src/
-├── api/              # API 客户端
+├── api/              # 直播 API 客户端与签名
+├── cli/              # 命令注册、参数解析与 handlers
 ├── config/           # 配置管理
-├── download/         # 短视频下载模块
+├── core/             # 任务管理、流探测与浏览器控制
+├── download/         # 短视频下载（采集 / 选流 / 传输 / 元数据）
 ├── monitor/          # 监控模块
 ├── recorders/        # 录制器
 ├── types/            # 类型定义
-├── cli.ts            # CLI 入口
-└── utils.ts          # 工具函数
+├── utils/            # 日志、错误、Cookie、二进制探测等
+└── cli.ts            # CLI 入口（装配子命令）
+scripts/              # 维护脚本（契约 fixture 采集）
+test/                 # node:test 测试
 ```
 
 ## 开发命令
@@ -57,7 +61,7 @@ npm run fixture:record -- 'https://v.douyin.com/xxxxxx/'
 2. 使用 `npm run dev` 进行开发（无需编译）
 3. 使用 `npm run lint` 检查代码
 4. 使用 `npm run build` 编译项目
-5. 测试编译后的代码
+5. 使用 `npm test` 跑测试（会先构建）
 
 ## 下载模块与契约维护
 

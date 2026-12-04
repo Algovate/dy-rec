@@ -28,7 +28,7 @@
 | `video.bit_rate[].play_addr.url_list` | 同上 | 分档媒体地址 | 该档不可用 |
 | `video.bit_rate_audio[].audio_meta.url_list` | 同上 | 独立音轨地址 | 无法合并，判定为无独立音轨 |
 
-实测 `gear_name` 形态：`normal_720_0`、`low_720_0`、`low_540_0`、`adapt_lowest_720_1`、`adapt_540_1`。解析规则为「取第一个 `_<数字>_`」，数字范围 1–4320。
+实测 `gear_name` 形态：`normal_720_0`、`low_720_0`、`low_540_0`、`lower_540_0`、`adapt_low_540_0`、`adapt_lowest_720_1`、`adapt_540_1`、`adapt_lower_540_1`。解析规则为「取第一个 `_<数字>_`」，数字范围 1–4320。
 
 ## 3. 媒体 CDN
 
@@ -49,7 +49,7 @@ npm run fixture:record -- 'https://v.douyin.com/xxxxxx/'
 - 脱敏规则（见 `scripts/record-detail-fixture.mjs`）：
   - 只保留上表中的字段，作者、文案、封面、音乐、统计等一律丢弃
   - `aweme_id` 替换为固定占位值
-  - 媒体 URL 保留原始 CDN 主机、路径与查询串替换为 `placeholder-<n>`
+  - 媒体 URL 只保留原始 CDN 主机名，路径与查询串替换为 `placeholder-<n>`（非 CDN 域名替换为 `example.invalid`）
 - 判读：`npm test` 中 `contractFixture` 用例变红 = 结构或 CDN 规则发生变化
 
 **采集时机**：任何一次抖音改版后、以及归档 douyin-dl 之前。fixture 必须在改版前落库，否则前后无法对比。

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 重构：下载管线拆分为 `retry` / `transfer` / `browserSession` / `metadata` 模块，CLI 命令注册拆分为 `cli/commands/*`；对外行为不变。
+
 ## [0.2.0] - 2026-12-04
 
 ### Added

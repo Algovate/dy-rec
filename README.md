@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/dy-rec.svg)](https://www.npmjs.com/package/dy-rec)
 
-抖音直播录制工具，支持 API 和浏览器两种模式，自动重连，多房间监控等功能。
+抖音直播录制工具，支持 API、浏览器与混合三种模式，具备自动重连、多房间监控等能力。
 
 ## 特性
 
@@ -49,7 +49,7 @@ npm run dev 379595210124
 node dist/cli.js doctor
 ```
 
-**注意**: 使用 `npm start` 时需要用 `--` 分隔参数：`npm start -- 379595210124`
+**注意**: 参数以 `-` 开头时需要用 `--` 分隔，避免被 npm 自身解析（如 `npm start -- --verbose`）；普通位置参数可直接传，如 `npm start 379595210124`。
 
 ## 主要功能
 

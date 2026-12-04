@@ -24,6 +24,7 @@
     "retryDelay": 5000
   },
   "watch": {
+    "enabled": false,
     "interval": 60,
     "autoStart": true
   },
@@ -75,10 +76,11 @@
 
 监听配置：
 
-- `interval`: 每轮检查结束到下一轮开始之间的等待时间（正整数秒）
+- `interval`: 每轮检查结束到下一轮开始之间的等待时间（秒）。命令行 `-i` 会校验为 1 秒以上的整数；配置文件中的数值不做范围校验
 - `autoStart`: 开播时是否自动开始录制
+- `enabled`: 历史兼容字段，默认配置仍会写入，但已不影响 `batch` 的行为
 
-用 `watch` 启动持续监听。旧配置里的 `watch.enabled` 不再改变 `batch` 的行为。
+用 `watch` 启动持续监听。
 
 ### `rooms`
 
