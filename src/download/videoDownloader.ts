@@ -1,13 +1,22 @@
-import puppeteer, { Browser, Page, PuppeteerLaunchOptions } from 'puppeteer';
+import puppeteer, { type Browser, type Page, type PuppeteerLaunchOptions } from 'puppeteer';
 import axios from 'axios';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { ensureDir } from '../utils/index.js';
 import { DEFAULT_BROWSER_USER_AGENT, DEFAULT_DOWNLOAD_TIMEOUT } from '../constants.js';
 import { Logger } from '../utils/logger.js';
+import { DOUYIN_REFERER, muxMedia, resolveMediaSources, type MediaSources } from './douyinMedia.js';
 
 // 匹配抖音视频 CDN 地址
-const MEDIA_HOST_PATTERN = /^https?:\/\/v\d+-web\.douyinvod\.com\/[^\s'"]+/;
+const MEDIA_HOST_PATTERN = /^https?:\/\/v\d+-web[a-z]*\.douyinvod\.com\//;
+
+interface CapturedVideo extends MediaSources {
+  videoId: string;
+  finalUrl: string;
+  metadata?: VideoMetadata;
+}
 
 export interface VideoDownloaderOptions {
   headless?: boolean;
@@ -48,7 +57,6 @@ export interface DownloadResult {
  */
 export class VideoDownloader {
   private browser: Browser | null = null;
-  private page: Page | null = null;
   private headless: boolean;
   private timeout: number;
   private userAgent: string;
@@ -95,7 +103,7 @@ export class VideoDownloader {
 
       // 下载视频文件
       Logger.verbose('[VideoDownloader] 正在下载视频...');
-      const fileSize = await this.downloadFile(videoUrl, outputPath);
+      const fileSize = await this.saveVideo(captureResult, outputPath);
 
       Logger.verbose(`[VideoDownloader] 下载完成: ${outputPath}`);
       Logger.verbose(`[VideoDownloader] 文件大小: ${(fileSize / 1024 / 1024).toFixed(2)} MB`);
@@ -130,28 +138,21 @@ export class VideoDownloader {
   /**
    * 使用浏览器捕获视频真实 URL 和元数据
    */
-  private async captureVideoUrl(
-    pageUrl: string
-  ): Promise<{ videoUrl: string; videoId: string; finalUrl: string; metadata?: VideoMetadata }> {
-    await this.launchBrowser();
-
-    if (!this.page) {
-      throw new Error('浏览器页面未初始化');
-    }
-
-    let capturedUrl: string | null = null;
+  private async captureVideoUrl(pageUrl: string): Promise<CapturedVideo> {
+    const page = await this.launchBrowser();
+    const candidates = new Set<string>();
 
     // 监听网络请求，捕获视频 URL
-    this.page.on('request', (request) => {
+    page.on('request', (request) => {
       const url = request.url();
-      if (capturedUrl === null && MEDIA_HOST_PATTERN.test(url)) {
-        capturedUrl = url;
+      if (MEDIA_HOST_PATTERN.test(url)) {
+        candidates.add(url);
       }
     });
 
     // 导航到页面
     try {
-      await this.page.goto(pageUrl, {
+      await page.goto(pageUrl, {
         waitUntil: 'domcontentloaded',
         timeout: this.timeout,
       });
@@ -164,48 +165,78 @@ export class VideoDownloader {
 
     // 等待网络稳定
     try {
-      await this.page.waitForNetworkIdle({ timeout: this.timeout });
+      await page.waitForNetworkIdle({ timeout: this.timeout });
     } catch {
       // 超时不影响，继续处理
     }
 
     // 等待页面完全加载以提取元数据
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await delay(2000);
 
     // 获取最终 URL（短链会重定向）
-    const finalUrl = this.page.url();
+    const finalUrl = page.url();
 
     // 如果还没捕获到，等待一下
-    if (!capturedUrl) {
-      const startTime = Date.now();
-      while (!capturedUrl && Date.now() - startTime < this.timeout) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
+    const deadline = Date.now() + this.timeout;
+    while (!candidates.size && Date.now() < deadline) {
+      await delay(500);
     }
 
-    if (!capturedUrl) {
+    if (!candidates.size) {
       throw new Error(`未能捕获视频 URL，请检查链接是否有效: ${finalUrl}`);
     }
 
-    // 从 URL 中提取视频 ID
-    const videoId = this.extractVideoId(capturedUrl, finalUrl);
+    const playback = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('video'))
+        .filter((video) => Number.isFinite(video.duration) && video.duration > 0)
+        .map((video) => ({
+          duration: video.duration,
+          hasAudio:
+            ((video as HTMLVideoElement & { webkitAudioDecodedByteCount?: number })
+              .webkitAudioDecodedByteCount ?? 0) > 0,
+        }))
+        .sort((first, second) => second.duration - first.duration)
+        .at(0)
+    );
 
-    // 提取页面元数据
-    const metadata = await this.extractVideoMetadata();
+    const media = await resolveMediaSources(candidates, playback, this.userAgent);
+    return {
+      ...media,
+      videoId: this.extractVideoId(media.videoUrl, finalUrl),
+      finalUrl,
+      metadata: await this.extractVideoMetadata(page),
+    };
+  }
 
-    return { videoUrl: capturedUrl, videoId, finalUrl, metadata };
+  private async saveVideo(video: MediaSources, outputPath: string): Promise<number> {
+    const temporaryDir = await fs.promises.mkdtemp(path.join(path.dirname(outputPath), '.dy-rec-'));
+    try {
+      const videoPath = path.join(temporaryDir, 'video.mp4');
+      await this.downloadFile(video.videoUrl, videoPath);
+
+      let completedPath = videoPath;
+      if (video.audioUrl) {
+        const audioPath = path.join(temporaryDir, 'audio.m4a');
+        await this.downloadFile(video.audioUrl, audioPath);
+        completedPath = path.join(temporaryDir, 'merged.mp4');
+        Logger.info('[VideoDownloader] 正在合并视频和音频...');
+        await muxMedia(videoPath, audioPath, completedPath);
+      }
+
+      const { size } = await fs.promises.stat(completedPath);
+      await fs.promises.rename(completedPath, outputPath);
+      return size;
+    } finally {
+      await fs.promises.rm(temporaryDir, { recursive: true, force: true });
+    }
   }
 
   /**
    * 从页面提取视频元数据
    */
-  private async extractVideoMetadata(): Promise<VideoMetadata | undefined> {
-    if (!this.page) {
-      return undefined;
-    }
-
+  private async extractVideoMetadata(page: Page): Promise<VideoMetadata | undefined> {
     try {
-      const metadata = await this.page.evaluate(() => {
+      const metadata = await page.evaluate(() => {
         const result: {
           anchorName: string;
           title: string;
@@ -356,7 +387,7 @@ export class VideoDownloader {
   /**
    * 下载文件
    */
-  private async downloadFile(url: string, outputPath: string): Promise<number> {
+  private async downloadFile(url: string, outputPath: string): Promise<void> {
     const response = await axios({
       method: 'GET',
       url,
@@ -364,7 +395,7 @@ export class VideoDownloader {
       timeout: 60000,
       headers: {
         'User-Agent': this.userAgent,
-        Referer: 'https://www.douyin.com/',
+        Referer: DOUYIN_REFERER,
         Accept: '*/*',
         'Accept-Encoding': 'gzip, deflate, br',
         'Accept-Language': 'en-US,en;q=0.9',
@@ -376,49 +407,30 @@ export class VideoDownloader {
     let downloadedBytes = 0;
     let lastLogTime = Date.now();
 
-    const writer = fs.createWriteStream(outputPath);
+    response.data.on('data', (chunk: Buffer) => {
+      downloadedBytes += chunk.length;
 
-    return new Promise((resolve, reject) => {
-      response.data.on('data', (chunk: Buffer) => {
-        downloadedBytes += chunk.length;
-
-        // 每秒最多打印一次进度
-        const now = Date.now();
-        if (now - lastLogTime >= 1000) {
-          const percent = totalBytes > 0 ? ((downloadedBytes / totalBytes) * 100).toFixed(1) : '?';
-          const downloaded = (downloadedBytes / 1024 / 1024).toFixed(2);
-          const total = totalBytes > 0 ? (totalBytes / 1024 / 1024).toFixed(2) : '?';
-          process.stdout.write(`\r[下载进度] ${downloaded} MB / ${total} MB (${percent}%)`);
-          lastLogTime = now;
-        }
-      });
-
-      response.data.on('end', () => {
-        process.stdout.write('\n');
-      });
-
-      response.data.pipe(writer);
-
-      writer.on('finish', () => {
-        resolve(downloadedBytes);
-      });
-
-      writer.on('error', (err: any) => {
-        fs.unlink(outputPath, () => {}); // 删除不完整的文件
-        reject(new Error(`文件写入失败: ${err.message}`));
-      });
-
-      response.data.on('error', (err: Error) => {
-        fs.unlink(outputPath, () => {});
-        reject(new Error(`下载流错误: ${err.message}`));
-      });
+      // 每秒最多打印一次进度
+      const now = Date.now();
+      if (now - lastLogTime >= 1000) {
+        const percent = totalBytes > 0 ? ((downloadedBytes / totalBytes) * 100).toFixed(1) : '?';
+        const downloaded = (downloadedBytes / 1024 / 1024).toFixed(2);
+        const total = totalBytes > 0 ? (totalBytes / 1024 / 1024).toFixed(2) : '?';
+        process.stdout.write(`\r[下载进度] ${downloaded} MB / ${total} MB (${percent}%)`);
+        lastLogTime = now;
+      }
     });
+    try {
+      await pipeline(response.data, fs.createWriteStream(outputPath));
+    } finally {
+      if (lastLogTime > 0) process.stdout.write('\n');
+    }
   }
 
   /**
    * 启动浏览器
    */
-  private async launchBrowser(): Promise<void> {
+  private async launchBrowser(): Promise<Page> {
     const launchOptions: PuppeteerLaunchOptions = {
       headless: this.headless,
       args: [
@@ -437,13 +449,14 @@ export class VideoDownloader {
     };
 
     this.browser = await puppeteer.launch(launchOptions);
-    this.page = await this.browser.newPage();
+    const page = await this.browser.newPage();
 
     // 设置 User Agent
-    await this.page.setUserAgent(this.userAgent);
+    await page.setUserAgent(this.userAgent);
 
     // 设置视口大小
-    await this.page.setViewport({ width: 1920, height: 1080 });
+    await page.setViewport({ width: 1920, height: 1080 });
+    return page;
   }
 
   /**
@@ -453,7 +466,6 @@ export class VideoDownloader {
     if (this.browser) {
       await this.browser.close();
       this.browser = null;
-      this.page = null;
     }
   }
 }

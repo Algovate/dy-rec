@@ -18,7 +18,7 @@
 ## 要求
 
 - Node.js 18+
-- FFmpeg（需安装并配置到 PATH）
+- FFmpeg 和 ffprobe（需安装并配置到 PATH）
 - npm 或 yarn
 
 ## 安装
@@ -70,6 +70,8 @@ node dist/cli.js record 379595210124 --segment --segment-duration 1800
 ```
 
 ### 短视频下载
+
+下载器会识别播放器单独加载的视频和音频，并合并为一个 MP4。
 
 ```bash
 # 下载短视频（支持短链）
