@@ -68,7 +68,14 @@ npm run fixture:record -- 'https://v.douyin.com/xxxxxx/'
 | `src/download/douyinVideoDetails.ts` | 拦截 detail 响应、解析候选流与 CDN 白名单 |
 | `src/download/quality.ts` | 纯函数选流（档位、分辨率排序） |
 | `src/download/douyinMedia.ts` | 探测轨道、匹配时长、注入式 probe、合并 |
-| `src/download/videoDownloader.ts` | 浏览器采集、分阶段重试、断点续传、Cookie |
+| `src/download/browserSession.ts` | 启动浏览器、UA/视口/Cookie 注入、关闭 |
+| `src/download/metadata.ts` | 页面元数据提取（标题 / 作者 / 发布时间） |
+| `src/download/transfer.ts` | 单文件传输、Range 续传、stderr 进度 |
+| `src/download/retry.ts` | 分阶段可重试判定与指数退避 |
+| `src/download/videoDownloader.ts` | 编排：采集 → 落盘 → 合并，返回结构化结果 |
+| `src/cli/parsers.ts` | CLI 参数校验与解析 |
+| `src/cli/commands/*.ts` | 各子命令注册（record / watch / batch / download / doctor） |
+| `src/cli/output.ts` | JSON 输出与带 Cookie 脱敏的 stderr 写入 |
 | `src/cli/handlers/doctorHandler.ts` | 分层自检（浏览器 / FFmpeg / 正则 / 契约 / 实时探测） |
 
 契约的唯一事实源是 `docs/contracts/douyin-web.md`。抖音改版时的标准动作：
