@@ -1,88 +1,176 @@
 # 故障排除
 
-## npm start 参数问题
-
-使用 `npm start` 时需要用 `--` 分隔参数：
+## 先跑自检
 
 ```bash
-# ❌ 错误
-npm start record 379595210124
-
-# ✅ 正确
-npm start -- 379595210124
-
-# ✅ 或直接运行编译后的代码
-node dist/cli.js 379595210124
+node dist/cli.js doctor
 ```
 
-## FFmpeg 或 ffprobe 未找到
+| 符号 | 含义 | 退出码影响 |
+|---|---|---|
+| `✓` | 通过 | 无 |
+| `!` | 警告（功能可能受限） | 无 |
+| `✗` | 失败 | 使退出码变为 `1` |
 
-确保 FFmpeg 已安装并配置到 PATH。短视频下载还需要同一发行包中的 ffprobe。
+`doctor` 检查 Chromium、ffprobe、ffmpeg、CDN 正则与契约 fixture。加 `--url <链接>` 可额外做一次真实探测（不下载媒体）。
+
+---
+
+## 依赖与安装
+
+### 找不到 FFmpeg 或 ffprobe
+
+录制功能强依赖 FFmpeg / ffprobe。下载仅在合并独立音轨时需要；普通视频缺少 FFmpeg 时会跳过音画校验并继续下载。
 
 ```bash
 ffmpeg -version
 ffprobe -version
 ```
 
-如果未安装，请根据你的操作系统安装 FFmpeg：
+- macOS：`brew install ffmpeg`
+- Ubuntu / Debian：`sudo apt install ffmpeg`
+- Windows：从 [FFmpeg 官网](https://ffmpeg.org/download.html) 下载并配置 PATH
 
-- **macOS**: `brew install ffmpeg`
-- **Ubuntu/Debian**: `sudo apt install ffmpeg`
-- **Windows**: 从 [FFmpeg 官网](https://ffmpeg.org/download.html) 下载并配置到 PATH
+也可用 `FFMPEG_PATH` / `FFPROBE_PATH` 指向具体可执行文件。
 
-下载命令也支持用 `FFMPEG_PATH` 和 `FFPROBE_PATH` 指定对应的可执行文件。
+### 找不到 Chromium
 
-## 编译错误
-
-如果遇到编译错误，确保使用正确的命令：
+浏览器模式与下载都依赖浏览器：
 
 ```bash
-# ✅ 正确：使用 npm run build
-npm run build
-
-# ❌ 错误：直接运行 tsc src/cli.ts（不会使用 tsconfig.json）
-tsc src/cli.ts
+npx puppeteer browsers install chrome
 ```
 
-## API 模式失败
+### Node 版本过低
 
-推荐使用 `hybrid` 模式（默认），它会自动在 API 模式失败时回退到浏览器模式。
+需要 Node 18 或更高：
 
-如果强制使用 `-m api` 模式失败，可能的原因：
+```bash
+node -v
+```
 
-1. **需要 Cookie**: 抖音 API 可能有反爬虫机制，需要配置 Cookie
-   ```bash
-   node dist/cli.js 379595210124 -m api --cookies-file cookie.txt
-   ```
+---
 
-2. **API 已更新**: 抖音可能更新了 API 格式，此时应使用浏览器模式
+## 命令行与参数
 
-3. **网络问题**: 检查网络连接和防火墙设置
+### `npm start` 传参
 
-**建议**: 使用默认的 `hybrid` 模式，无需额外配置即可正常工作。
+位置参数可直接传；以 `-` 开头的参数需要 `--` 分隔，避免被 npm 解析：
 
-## 输出路径重复问题
+```bash
+npm start 379595210124
+npm start -- --verbose
+```
 
-如果遇到 `downloads/downloads/` 这样的重复路径，这通常是因为路径处理问题。确保：
+### 退出码为 2
 
-1. 配置文件中的 `output.dir` 是相对路径（如 `./downloads`）
-2. 使用最新版本的代码（已修复此问题）
+参数错误：选项值非法、缺少必填参数、链接无法解析。查看 stderr 中的具体报错；`--help` 可确认允许的取值。
 
-## 录制中断
+### 未知选项
 
-如果录制经常中断，可以尝试：
+选项名拼写错误会直接报错并以退出码 `2` 结束。注意 `--cookies` 与 `--cookies-file` 互斥。
 
-1. 使用 `--format fmp4` 或 `--format ts` 格式（中断安全）
-2. 启用自动重连（配置文件中设置 `reconnect: true`）
-3. 检查网络连接稳定性
-4. 使用分段录制（`--segment`）
+---
 
-## 浏览器模式启动失败
+## 录制
 
-如果浏览器模式启动失败：
+### API 模式失败
 
-1. 确保已安装 Chromium/Chrome
-2. 检查系统权限设置
-3. 下载短视频时用 `download --headful` 查看浏览器窗口。批量录制或监听时可设置配置项 `browser.headless` 为 `false`。
-4. 检查防火墙和代理设置
+程序不再内置默认 Cookie，`api` 模式必须显式提供：
 
+```bash
+node dist/cli.js 379595210124 -m api --cookies-file cookie.txt
+```
+
+或使用默认的 `hybrid` 模式，它会自动回退浏览器。
+
+### 录制经常中断
+
+1. 使用 `--format fmp4` 或 `--format ts`（中断安全）
+2. 确认配置中 `recording.reconnect` 为 `true`
+3. 使用分段录制：`--segment`
+4. 检查网络稳定性
+
+### 输出路径出现重复层级
+
+例如 `downloads/downloads/`，通常是相对路径被拼接两次：
+
+- 录制：配置 `output.dir` 统一写相对路径（如 `./output/recordings`）或统一写绝对路径
+- 下载：`--outdir` 只写目录；`-o` 只写文件名时不要再带目录
+
+### 浏览器模式启动失败
+
+1. 确认 Chromium 可用（见上文）
+2. 下载时用 `--headful` 观察浏览器实际行为
+3. 批量/监听可将配置项 `browser.headless` 设为 `false`
+4. 检查代理与防火墙
+
+---
+
+## 下载
+
+### 退出码速查
+
+| 退出码 | 原因 | 处理 |
+|---|---|---|
+| `0` | 成功 | — |
+| `1` | 网络 / HTTP 错误、输出已存在、批量混合失败 | 重试；需要替换时加 `--overwrite`；查看 stderr 的逐条 `[失败]` |
+| `2` | 参数错误、链接无法解析 | 检查选项与链接；短链需可正常打开 |
+| `3` | 缺少 FFmpeg（分离音轨需合并） | 安装 FFmpeg 或设置 `FFMPEG_PATH` / `FFPROBE_PATH` |
+| `4` | 契约漂移：页面有效但读不到播放信息 | 跑 `doctor`，必要时重采 fixture（见下） |
+
+### 文件已存在
+
+默认不覆盖。确认要替换时：
+
+```bash
+node dist/cli.js download '<链接>' --overwrite
+```
+
+### 下载到没有声音的视频
+
+可能是音轨独立的视频但缺少 FFmpeg，或音画校验被跳过。检查 `doctor` 的 ffmpeg 项，并查看产物的 `.json` 元数据中 `verified` 是否为 `false`。
+
+### 下载很慢或超时
+
+- `--timeout` 控制单阶段超时（默认 30 秒），弱网可适当增大
+- 默认重试 2 次；服务端支持 `Range` 时会续传
+- 403/404 属于不可重试错误，重试不会改善
+
+---
+
+## 契约漂移
+
+当抖音改版导致页面结构或接口字段变化时，`doctor` 会报 fixture 或 CDN 项异常，下载可能返回退出码 `4`。
+
+处理流程：
+
+```bash
+# 1. 定位
+node dist/cli.js doctor
+
+# 2. 重新采集真实响应（脱敏后写入 test/fixtures/aweme-detail.json）
+npm run fixture:record -- '<抖音视频链接>'
+
+# 3. 对比 diff，更新解析逻辑与 docs/contracts/douyin-web.md
+
+# 4. 回归
+npm test
+```
+
+契约字段与 CDN 规则见 [接口契约](contracts/douyin-web.md)。
+
+---
+
+## 调试技巧
+
+```bash
+# 详细日志
+node dist/cli.js download '<链接>' -v
+
+# 观察浏览器行为
+node dist/cli.js download '<链接>' --headful
+
+# 只探测契约，不下载
+node dist/cli.js doctor --url '<链接>'
+```

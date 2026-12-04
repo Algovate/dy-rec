@@ -1,12 +1,17 @@
 # 配置说明
 
-## 配置文件位置
+配置文件仅被 `batch` 与 `watch` 使用；`record` 与 `download` 只读取命令行参数。
 
-默认配置文件路径：`config/config.json`
+## 位置与加载规则
 
-使用 `-c` 指定的文件必须存在。省略 `-c` 且默认文件不存在时，程序会生成空房间列表的示例配置。
+| 场景 | 行为 |
+|---|---|
+| 默认路径 | `config/config.json` |
+| 未传 `-c` 且默认文件不存在 | 自动生成示例配置（空房间列表） |
+| 显式传 `-c` 但文件不存在 | 报错退出 |
+| 显式传 `-c` | 必须为可解析的 JSON，且通过字段校验 |
 
-## 配置文件示例
+## 示例
 
 ```json
 {
@@ -24,6 +29,7 @@
     "retryDelay": 5000
   },
   "watch": {
+    "enabled": false,
     "interval": 60,
     "autoStart": true
   },
@@ -44,75 +50,91 @@
 }
 ```
 
-## 配置项说明
+## 字段说明
 
 ### `mode`
 
-检测模式，可选值：
-- `hybrid`: API 优先，失败时自动回退到浏览器模式（推荐）
-- `api`: 仅使用 API 模式
-- `browser`: 仅使用浏览器模式
+检测模式，可选 `hybrid`、`api`、`browser`，默认 `hybrid`。语义与命令行 `-m` 一致。
 
 ### `output`
 
-输出配置：
-
-- `dir`: 输出目录路径
-- `format`: 输出格式，可选值：`mp4`, `ts`, `fmp4`
-- `segmentDuration`: 分段时长（秒）
-- `segmentEnabled`: 是否启用分段录制
+| 字段 | 说明 | 默认 |
+|---|---|---|
+| `dir` | 录制输出目录 | `./output/recordings` |
+| `format` | 输出格式：`mp4`、`ts`、`fmp4` | `fmp4` |
+| `segmentDuration` | 分段时长（秒） | `3600` |
+| `segmentEnabled` | 是否启用分段 | `false` |
 
 ### `recording`
 
-录制配置：
-
-- `quality`: 画质，可选值：`origin`, `uhd`, `hd`, `sd`, `ld`
-- `reconnect`: 是否自动重连
-- `maxRetries`: 最大重试次数
-- `retryDelay`: 重试延迟（毫秒）
+| 字段 | 说明 | 默认 |
+|---|---|---|
+| `quality` | API 检测画质：`origin`、`uhd`、`hd`、`sd`、`ld` | `origin` |
+| `reconnect` | 录制中断后是否自动重连 | `true` |
+| `maxRetries` | 重连最大次数 | `3` |
+| `retryDelay` | 重连间隔（毫秒） | `5000` |
 
 ### `watch`
 
-监听配置：
+| 字段 | 说明 | 默认 |
+|---|---|---|
+| `enabled` | 历史兼容字段，仍会写入默认配置，但已不影响 `batch` 行为 | `false` |
+| `interval` | 每轮检查结束到下一轮开始之间的等待秒数 | `60` |
+| `autoStart` | 检测到开播时是否自动开始录制 | `true` |
 
-- `interval`: 每轮检查结束到下一轮开始之间的等待时间（正整数秒）
-- `autoStart`: 开播时是否自动开始录制
-
-用 `watch` 启动持续监听。旧配置里的 `watch.enabled` 不再改变 `batch` 的行为。
+命令行 `-i` 会校验为 1 秒以上的整数；配置文件中的 `interval` 不做范围校验。
 
 ### `rooms`
 
-房间列表，每个房间包含：
+房间数组，每项包含：
 
-- `url`: 直播间 URL
-- `quality`: 此房间的 API 检测画质，优先于 `recording.quality`
-- `enabled`: 是否启用
+| 字段 | 说明 |
+|---|---|
+| `url` | 直播间 URL 或数字房间 ID |
+| `quality` | 该房间的 API 画质，优先于 `recording.quality` |
+| `enabled` | 是否参与批量/监听；省略视为 `true` |
+
+约束：
+
+- 所有房间必须有 `url`
+- 同一房间 ID 不能重复
+- `quality` 非法会报错
 
 ### `api`
 
-API 配置：
-
-- `cookies`: API 模式需要的 Cookie
-- `proxy`: 代理设置（可选）
+| 字段 | 说明 |
+|---|---|
+| `cookies` | API 模式使用的 Cookie 字符串；为空时不发送 Cookie（程序不内置默认 Cookie） |
+| `proxy` | 可选代理配置，传给 axios；`null` 表示不使用 |
 
 ### `browser`
 
-浏览器配置：
+| 字段 | 说明 | 默认 |
+|---|---|---|
+| `headless` | 浏览器模式是否无头 | `true` |
 
-- `headless`: 是否使用无头模式
+## 校验规则
 
-## 使用配置文件
+加载时会检查：
+
+- 顶层必须包含 `mode`、`output`、`recording`、`rooms`
+- `rooms` 必须是对象数组
+- `mode` 必须属于允许值
+- `recording.quality` 若存在，必须属于允许值
+
+其余字段（如 `watch.interval`、`recording.maxRetries`）不做范围校验，使用时按原值应用。
+
+## 命令与配置的关系
 
 ```bash
-# 批量检测并录制 (使用默认配置文件)
+# 使用默认配置
 node dist/cli.js batch
-
-# 指定配置文件
-node dist/cli.js batch -c /path/to/config.json
-
-# 启用监听模式
 node dist/cli.js watch
-# 指定配置文件和间隔
+
+# 指定配置
+node dist/cli.js batch -c /path/to/config.json
 node dist/cli.js watch -c /path/to/config.json -i 30
 ```
 
+- `batch` 只检查一轮，录制结束后退出；有失败时退出码为 `1`。
+- `watch` 持续轮询，命令行 `-i` 覆盖配置中的 `interval`。

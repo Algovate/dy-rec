@@ -20,6 +20,7 @@ test('CLI version follows the package and the existing aliases resolve', () => {
     ['watch', 'w', 'monitor'],
     ['batch', 'b'],
     ['download', 'd', 'get'],
+    ['doctor'],
   ]) {
     const help = runCli(primary, '--help');
     assert.equal(help.status, 0);
@@ -37,6 +38,8 @@ test('rejects invalid enums, durations, intervals, and extra arguments before do
     [['watch', '--interval', '-1'], /Expected an integer/],
     [['batch', '--config', ''], /Expected a non-empty path/],
     [['download', 'https://v.douyin.com/example/', '--timeout', '12abc'], /Expected an integer/],
+    [['download', 'https://v.douyin.com/example/', '--concurrency', '0'], /Expected an integer/],
+    [['download', 'https://v.douyin.com/example/', '--retries', '99'], /Expected an integer/],
     [['record', '123', 'extra'], /too many arguments/],
     [['record', 'https://example.invalid/123'], /房间 ID/],
     [['batch', 'extra'], /too many arguments/],
@@ -45,7 +48,8 @@ test('rejects invalid enums, durations, intervals, and extra arguments before do
 
   for (const [args, message] of invalidCases) {
     const result = runCli(...args);
-    assert.equal(result.status, 1, args.join(' '));
+    // 参数错误统一为退出码 2
+    assert.equal(result.status, 2, args.join(' '));
     assert.match(result.output, message, args.join(' '));
   }
 });
@@ -57,14 +61,14 @@ test('a video link or share code at the default record entry points to download'
     'https://www.douyin.com/video/7643476113360014619',
   ]) {
     const result = runCli(input);
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 2);
     assert.match(result.output, /download </);
   }
 });
 
 test('unknown options do not echo inline Cookie values', () => {
   const result = runCli('batch', '--cookies=TEST_PLACEHOLDER');
-  assert.equal(result.status, 1);
+  assert.equal(result.status, 2);
   assert.match(result.output, /--cookies=\[redacted\]/);
   assert.doesNotMatch(result.output, /TEST_PLACEHOLDER/);
 });

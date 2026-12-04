@@ -1,6 +1,6 @@
 {
   "name": "dy-rec",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A tool to record/download Douyin live streams",
   "main": "dist/cli.js",
   "type": "module",
@@ -16,7 +16,8 @@
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
     "type-check": "tsc --noEmit",
-    "test": "npm run build && node --test"
+    "test": "npm run build && node --test",
+    "fixture:record": "node scripts/record-detail-fixture.mjs"
   },
   "keywords": [
     "douyin",
@@ -50,5 +51,8 @@
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.49.0"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }
