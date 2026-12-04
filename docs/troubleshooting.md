@@ -17,7 +17,9 @@ node dist/cli.js 379595210124
 
 ## FFmpeg 或 ffprobe 未找到
 
-确保 FFmpeg 已安装并配置到 PATH。短视频下载还需要同一发行包中的 ffprobe。
+录制功能强依赖 FFmpeg 与 ffprobe，请确保它们已安装并配置到 PATH。
+
+短视频下载的依赖是**按需**的：只有视频的音轨独立、需要合并时才会强制要求 FFmpeg。缺少 FFmpeg 时，普通视频会跳过音画校验并继续下载（输出中会提示）。如果你希望始终校验音画，请安装 FFmpeg。
 
 ```bash
 ffmpeg -version

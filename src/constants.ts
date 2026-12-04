@@ -31,6 +31,16 @@ export const VALID_DETECTION_MODES = ['api', 'browser', 'hybrid'] as const;
 export const VALID_QUALITIES = ['origin', 'uhd', 'hd', 'sd', 'ld'] as const;
 export const VALID_OUTPUT_FORMATS = ['mp4', 'ts', 'fmp4'] as const;
 
+export type Quality = (typeof VALID_QUALITIES)[number];
+
+/** 短视频下载的默认画质：最高可用档 */
+export const DEFAULT_DOWNLOAD_QUALITY: Quality = 'origin';
+/** 短视频下载的重试次数（仅 CLI 默认值；库层默认 0，避免影响既有调用） */
+export const DEFAULT_DOWNLOAD_RETRIES = 2;
+export const MAX_DOWNLOAD_RETRIES = 10;
+export const DEFAULT_RETRY_BASE_DELAY = 500; // milliseconds
+export const MAX_RETRY_DELAY = 8000; // milliseconds
+
 export const DOUYIN_LIVE_BASE_URL = 'https://live.douyin.com';
 export const DOUYIN_VIDEO_BASE_URL = 'https://www.douyin.com';
 

@@ -54,6 +54,10 @@ export interface DownloadMetadata {
     endTime: string;
     duration: number;
   };
+  /** 下载画质档位 */
+  quality?: string;
+  /** 是否经过 ffprobe 校验（缺少 FFmpeg 时为 false） */
+  verified?: boolean;
   file: {
     filename: string;
     path: string;

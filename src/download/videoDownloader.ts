@@ -4,8 +4,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { ensureDir } from '../utils/index.js';
-import { DEFAULT_BROWSER_USER_AGENT, DEFAULT_DOWNLOAD_TIMEOUT } from '../constants.js';
+import {
+  DEFAULT_BROWSER_USER_AGENT,
+  DEFAULT_DOWNLOAD_QUALITY,
+  DEFAULT_DOWNLOAD_TIMEOUT,
+  DEFAULT_RETRY_BASE_DELAY,
+  MAX_RETRY_DELAY,
+  type Quality,
+} from '../constants.js';
 import { Logger } from '../utils/logger.js';
+import { AppError, getErrorMessage } from '../utils/errors.js';
+import { hasBinary, ffmpegBinary, missingBinaryError } from '../utils/binaries.js';
+import { parseCookieHeader } from '../utils/cookies.js';
 import { DOUYIN_REFERER, muxMedia, resolveMediaSources, type MediaSources } from './douyinMedia.js';
 import { loadVideoDetails } from './douyinVideoDetails.js';
 
@@ -20,6 +30,11 @@ export interface VideoDownloaderOptions {
   timeout?: number;
   userAgent?: string;
   overwrite?: boolean;
+  quality?: Quality;
+  /** 失败重试次数；库层默认 0，CLI 默认 2 */
+  retries?: number;
+  /** 抖音 Cookie header（`name=value; ...`） */
+  cookies?: string;
 }
 
 export interface VideoMetadata {
@@ -45,12 +60,52 @@ export interface DownloadResult {
   sourceUrl: string;
   finalUrl: string;
   videoUrl: string;
+  quality: Quality;
+  /** 是否经过 ffprobe 校验（缺少 FFmpeg 时为 false） */
+  verified: boolean;
   metadata?: VideoMetadata;
   error?: string;
 }
 
+type RetryPhase = 'capture' | 'transfer';
+
 function outputExistsError(outputPath: string, cause?: unknown): Error {
-  return new Error(`输出文件已存在: ${outputPath}。如需覆盖，请使用 --overwrite`, { cause });
+  return new AppError(
+    `输出文件已存在: ${outputPath}。如需覆盖，请使用 --overwrite`,
+    'OUTPUT_EXISTS',
+    cause
+  );
+}
+
+function httpStatusError(message: string, status: number): Error {
+  const error = new Error(message) as Error & { status?: number };
+  error.status = status;
+  return error;
+}
+
+function isRetryableCapture(error: unknown): boolean {
+  // 缺少依赖、参数错误重试没有意义
+  if (error instanceof AppError && error.code === 'MISSING_DEPENDENCY') return false;
+  return true;
+}
+
+function isRetryableTransfer(error: unknown): boolean {
+  if (
+    error instanceof AppError &&
+    (error.code === 'OUTPUT_EXISTS' || error.code === 'MISSING_DEPENDENCY')
+  ) {
+    return false;
+  }
+  const status =
+    (error as { response?: { status?: number } }).response?.status ??
+    (error as { status?: number }).status;
+  if (status !== undefined) {
+    if (status === 429) return true;
+    if (status >= 500) return true;
+    // 403/404 等客户端错误重试无意义
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -63,12 +118,18 @@ export class VideoDownloader {
   private timeout: number;
   private userAgent: string;
   private overwrite: boolean;
+  private quality: Quality;
+  private retries: number;
+  private cookies?: string;
 
   constructor(options: VideoDownloaderOptions = {}) {
     this.headless = options.headless !== undefined ? options.headless : true;
     this.timeout = options.timeout || DEFAULT_DOWNLOAD_TIMEOUT;
     this.userAgent = options.userAgent || DEFAULT_BROWSER_USER_AGENT;
     this.overwrite = options.overwrite ?? false;
+    this.quality = options.quality ?? DEFAULT_DOWNLOAD_QUALITY;
+    this.retries = Math.max(0, options.retries ?? 0);
+    this.cookies = options.cookies?.trim() || undefined;
   }
 
   /**
@@ -86,17 +147,26 @@ export class VideoDownloader {
     let finalUrl = '';
     let videoUrl = '';
     let metadata: VideoMetadata | undefined;
+    let verified = false;
 
     try {
       if (typeof destination === 'string') await this.checkOutputPath(outputPath);
       Logger.verbose('[VideoDownloader] 正在捕获视频 URL...');
 
-      // 捕获视频 URL 和元数据
-      const captureResult = await this.captureVideoUrl(url);
+      // 捕获视频 URL 和元数据（可重试）
+      const captureResult = await this.withRetry(() => this.captureVideoUrl(url), 'capture');
       videoId = captureResult.videoId;
       finalUrl = captureResult.finalUrl;
       videoUrl = captureResult.videoUrl;
       metadata = captureResult.metadata;
+      verified = captureResult.verified;
+
+      if (!verified) {
+        Logger.warn(
+          '[VideoDownloader] 未安装 FFmpeg，已跳过音画校验（该视频未声明独立音轨）。如需校验请安装 FFmpeg。'
+        );
+      }
+
       if (typeof destination !== 'string') {
         outputPath = path.join(destination.outputDir, `${videoId}.mp4`);
         await this.checkOutputPath(outputPath);
@@ -111,9 +181,20 @@ export class VideoDownloader {
       }
       Logger.verbose(`[VideoDownloader] 视频 URL: ${videoUrl.substring(0, 100)}...`);
 
-      // 下载视频文件
-      Logger.verbose('[VideoDownloader] 正在下载视频...');
-      const fileSize = await this.saveVideo(captureResult, outputPath);
+      // 下载文件（可重试，临时目录跨重试复用以便断点续传）
+      const temporaryDir = await fs.promises.mkdtemp(
+        path.join(path.dirname(outputPath), '.dy-rec-')
+      );
+      let fileSize: number;
+      try {
+        Logger.verbose('[VideoDownloader] 正在下载视频...');
+        fileSize = await this.withRetry(
+          () => this.saveVideo(captureResult, outputPath, temporaryDir),
+          'transfer'
+        );
+      } finally {
+        await fs.promises.rm(temporaryDir, { recursive: true, force: true });
+      }
 
       Logger.verbose(`[VideoDownloader] 下载完成: ${outputPath}`);
       Logger.verbose(`[VideoDownloader] 文件大小: ${(fileSize / 1024 / 1024).toFixed(2)} MB`);
@@ -126,10 +207,12 @@ export class VideoDownloader {
         sourceUrl,
         finalUrl,
         videoUrl,
+        quality: this.quality,
+        verified,
         metadata,
       };
-    } catch (error: any) {
-      Logger.error(`[VideoDownloader] 下载失败: ${error.message}`);
+    } catch (error) {
+      Logger.error(`[VideoDownloader] 下载失败: ${getErrorMessage(error)}`);
       return {
         success: false,
         videoId,
@@ -137,8 +220,10 @@ export class VideoDownloader {
         sourceUrl,
         finalUrl: finalUrl || url,
         videoUrl,
+        quality: this.quality,
+        verified,
         metadata,
-        error: error.message,
+        error: getErrorMessage(error),
       };
     } finally {
       await this.close();
@@ -146,18 +231,54 @@ export class VideoDownloader {
   }
 
   /**
+   * 分阶段重试：capture 与 transfer 的可重试条件不同
+   */
+  private async withRetry<T>(operation: () => Promise<T>, phase: RetryPhase): Promise<T> {
+    const attempts = this.retries;
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt <= attempts; attempt += 1) {
+      try {
+        return await operation();
+      } catch (error) {
+        lastError = error;
+        const retryable =
+          phase === 'capture' ? isRetryableCapture(error) : isRetryableTransfer(error);
+        if (!retryable || attempt === attempts) throw error;
+
+        const base = Math.min(MAX_RETRY_DELAY, DEFAULT_RETRY_BASE_DELAY * 2 ** attempt);
+        const jitter = base * (Math.random() * 0.4 - 0.2);
+        const wait = Math.max(0, Math.round(base + jitter));
+        const label = phase === 'capture' ? '获取播放信息' : '下载媒体';
+        Logger.warn(
+          `[重试] ${label}失败（第 ${attempt + 1}/${attempts} 次），${wait}ms 后重试: ${getErrorMessage(error)}`
+        );
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
+
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
+  }
+
+  /**
    * 使用浏览器捕获视频真实 URL 和元数据
    */
   private async captureVideoUrl(pageUrl: string): Promise<CapturedVideo> {
     const page = await this.launchBrowser();
-    const details = await loadVideoDetails(page, pageUrl, this.timeout);
-    const media = await resolveMediaSources(details, this.userAgent, this.timeout);
-    return {
-      ...media,
-      videoId: details.videoId,
-      finalUrl: page.url(),
-      metadata: await this.extractVideoMetadata(page),
-    };
+    try {
+      const details = await loadVideoDetails(page, pageUrl, this.timeout);
+      const media = await resolveMediaSources(details, this.userAgent, this.timeout, {
+        quality: this.quality,
+      });
+      return {
+        ...media,
+        videoId: details.videoId,
+        finalUrl: page.url(),
+        metadata: await this.extractVideoMetadata(page),
+      };
+    } finally {
+      await this.close();
+    }
   }
 
   private async checkOutputPath(outputPath: string): Promise<void> {
@@ -171,38 +292,38 @@ export class VideoDownloader {
     throw outputExistsError(outputPath);
   }
 
-  private async saveVideo(video: MediaSources, outputPath: string): Promise<number> {
-    const temporaryDir = await fs.promises.mkdtemp(path.join(path.dirname(outputPath), '.dy-rec-'));
-    try {
-      const videoPath = path.join(temporaryDir, 'video.mp4');
-      await this.downloadFile(video.videoUrl, videoPath);
+  private async saveVideo(
+    video: MediaSources,
+    outputPath: string,
+    temporaryDir: string
+  ): Promise<number> {
+    const videoPath = path.join(temporaryDir, 'video.mp4');
+    await this.downloadFile(video.videoUrl, videoPath);
 
-      let completedPath = videoPath;
-      if (video.audioUrl) {
-        const audioPath = path.join(temporaryDir, 'audio.m4a');
-        await this.downloadFile(video.audioUrl, audioPath);
-        completedPath = path.join(temporaryDir, 'merged.mp4');
-        Logger.info('[VideoDownloader] 正在合并视频和音频...');
-        await muxMedia(videoPath, audioPath, completedPath);
-      }
-
-      const { size } = await fs.promises.stat(completedPath);
-      if (this.overwrite) {
-        await fs.promises.rename(completedPath, outputPath);
-      } else {
-        try {
-          await fs.promises.link(completedPath, outputPath);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-            throw outputExistsError(outputPath, error);
-          }
-          throw error;
-        }
-      }
-      return size;
-    } finally {
-      await fs.promises.rm(temporaryDir, { recursive: true, force: true });
+    let completedPath = videoPath;
+    if (video.audioUrl) {
+      if (!(await hasBinary(ffmpegBinary()))) throw missingBinaryError('ffmpeg');
+      const audioPath = path.join(temporaryDir, 'audio.m4a');
+      await this.downloadFile(video.audioUrl, audioPath);
+      completedPath = path.join(temporaryDir, 'merged.mp4');
+      Logger.info('[VideoDownloader] 正在合并视频和音频...');
+      await muxMedia(videoPath, audioPath, completedPath);
     }
+
+    const { size } = await fs.promises.stat(completedPath);
+    if (this.overwrite) {
+      await fs.promises.rename(completedPath, outputPath);
+    } else {
+      try {
+        await fs.promises.link(completedPath, outputPath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+          throw outputExistsError(outputPath, error);
+        }
+        throw error;
+      }
+    }
+    return size;
   }
 
   /**
@@ -333,33 +454,60 @@ export class VideoDownloader {
       }
 
       return undefined;
-    } catch (error: any) {
-      Logger.verbose(`[VideoDownloader] 提取元数据失败: ${error.message}`);
+    } catch (error) {
+      Logger.verbose(`[VideoDownloader] 提取元数据失败: ${getErrorMessage(error)}`);
       return undefined;
     }
   }
 
   /**
-   * 下载文件
+   * 下载文件，支持在重试之间断点续传（服务端返回 206 时）
+   *
+   * 进度写入 stderr，保证 stdout 只用于最终产物路径。
    */
   private async downloadFile(url: string, outputPath: string): Promise<void> {
+    let offset = 0;
+    try {
+      offset = (await fs.promises.stat(outputPath)).size;
+    } catch {
+      offset = 0;
+    }
+
+    const headers: Record<string, string> = {
+      'User-Agent': this.userAgent,
+      Referer: DOUYIN_REFERER,
+      Accept: '*/*',
+      'Accept-Encoding': 'gzip, deflate, br',
+      'Accept-Language': 'en-US,en;q=0.9',
+      Connection: 'keep-alive',
+    };
+    if (this.cookies) headers.Cookie = this.cookies;
+    if (offset > 0) headers.Range = `bytes=${offset}-`;
+
     const response = await axios({
       method: 'GET',
       url,
       responseType: 'stream',
       timeout: this.timeout,
-      headers: {
-        'User-Agent': this.userAgent,
-        Referer: DOUYIN_REFERER,
-        Accept: '*/*',
-        'Accept-Encoding': 'gzip, deflate, br',
-        'Accept-Language': 'en-US,en;q=0.9',
-        Connection: 'keep-alive',
-      },
+      headers,
+      validateStatus: (status) =>
+        (status >= 200 && status < 300) || status === 416 || status >= 400,
     });
 
-    const totalBytes = parseInt(response.headers['content-length'] || '0', 10);
-    let downloadedBytes = 0;
+    if (response.status === 416) {
+      // 已下载内容超出服务端文件长度，丢弃后由上层重试
+      await fs.promises.rm(outputPath, { force: true });
+      throw httpStatusError('断点续传越界，已丢弃本地临时文件', 416);
+    }
+    if (response.status >= 400) {
+      response.data.destroy?.();
+      throw httpStatusError(`下载媒体失败: HTTP ${response.status}`, response.status);
+    }
+
+    const append = offset > 0 && response.status === 206;
+    const totalBytes =
+      parseInt(response.headers['content-length'] || '0', 10) + (append ? offset : 0);
+    let downloadedBytes = append ? offset : 0;
     let lastLogTime = Date.now();
 
     response.data.on('data', (chunk: Buffer) => {
@@ -371,14 +519,17 @@ export class VideoDownloader {
         const percent = totalBytes > 0 ? ((downloadedBytes / totalBytes) * 100).toFixed(1) : '?';
         const downloaded = (downloadedBytes / 1024 / 1024).toFixed(2);
         const total = totalBytes > 0 ? (totalBytes / 1024 / 1024).toFixed(2) : '?';
-        process.stdout.write(`\r[下载进度] ${downloaded} MB / ${total} MB (${percent}%)`);
+        process.stderr.write(`\r[下载进度] ${downloaded} MB / ${total} MB (${percent}%)`);
         lastLogTime = now;
       }
     });
     try {
-      await pipeline(response.data, fs.createWriteStream(outputPath));
+      await pipeline(
+        response.data,
+        fs.createWriteStream(outputPath, { flags: append ? 'a' : 'w' })
+      );
     } finally {
-      if (lastLogTime > 0) process.stdout.write('\n');
+      if (lastLogTime > 0) process.stderr.write('\n');
     }
   }
 
@@ -411,6 +562,18 @@ export class VideoDownloader {
 
     // 设置视口大小
     await page.setViewport({ width: 1920, height: 1080 });
+
+    // 注入 Cookie（若提供），使受限/需登录的视频也能拿到 detail 响应
+    if (this.cookies) {
+      const cookies = parseCookieHeader(this.cookies).map((pair) => ({
+        name: pair.name,
+        value: pair.value,
+        domain: '.douyin.com',
+        path: '/',
+      }));
+      if (cookies.length) await page.setCookie(...cookies);
+    }
+
     return page;
   }
 

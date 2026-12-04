@@ -100,10 +100,20 @@ node dist/cli.js download <url> [options]
 - `--timeout <seconds>`: 各网络阶段的超时上限（默认 30 秒）。媒体传输按无数据时间计时。
 - `--headful`: 显示浏览器窗口（用于调试）
 - `--overwrite`: 下载成功后替换已有视频和元数据。默认保留已有文件，目标视频已存在时会报错。
+- `-q, --quality <quality>`: 下载画质档位，默认 `origin`（最高可用）。`uhd` 优先 1080 及以上，`hd` / `sd` 分别优先 ≤720 / ≤480 中的最高档，`ld` 取最低档；没有满足档位的流时自动回退到最高可用。
+- `--retries <count>`: 失败重试次数（0-10，默认 2）。获取播放信息与下载媒体分阶段重试；媒体传输在服务端支持 `Range` 时断点续传。
+- `--quiet`: 只在 stdout 输出最终文件路径，日志与进度写入 stderr，便于脚本使用。
+- `--cookies <cookies>` / `--cookies-file <path>`: 访问受限或需登录视频的 Cookie header，二者互斥；也可通过环境变量 `DY_REC_COOKIES` 提供。
 
 `download` 的别名是 `d` 和 `get`。
 
-下载器使用 `ffprobe` 检查媒体轨道。抖音分别提供音频和视频时，下载器使用 `ffmpeg` 将两条轨道合并为一个 MP4。
+stdout 只输出最终文件路径（其余内容走 stderr），因此可以这样用：
+
+```bash
+file=$(node dist/cli.js download --quiet 'https://v.douyin.com/xxxxxx/')
+```
+
+下载器默认选择最高分辨率档位。只有当视频的音轨独立、需要合并时才强依赖 `ffmpeg`；缺少 FFmpeg 时，普通视频会跳过音画校验并给出提示，而不是直接失败。
 
 ## 输出格式选择
 
@@ -165,4 +175,10 @@ node dist/cli.js download 'https://v.douyin.com/xxxxxx/' -o my_video.mp4
 
 # 指定输出目录
 node dist/cli.js download 'https://v.douyin.com/xxxxxx/' --outdir downloads
+
+# 限制画质并只输出路径（适合脚本）
+node dist/cli.js download 'https://v.douyin.com/xxxxxx/' -q hd --quiet
+
+# 访问受限视频
+node dist/cli.js download 'https://v.douyin.com/xxxxxx/' --cookies-file ./cookie.txt
 ```

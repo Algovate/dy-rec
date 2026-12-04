@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
-import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { Command, InvalidArgumentError, Option } from 'commander';
 import { recordSingleRoom, type RecordOptions } from './cli/handlers/recordHandler.js';
 import { recordWithConfig, watchRooms } from './cli/handlers/configHandler.js';
 import { downloadVideo, type DownloadOptions } from './cli/handlers/downloadHandler.js';
+import { resolveCookieHeader } from './cli/cookies.js';
 import { getErrorMessage } from './utils/errors.js';
 import { Logger } from './utils/logger.js';
 import { extractRoomId } from './utils/roomId.js';
@@ -18,6 +18,9 @@ import {
   DEFAULT_FORMAT,
   DEFAULT_SEGMENT_DURATION,
   DEFAULT_DOWNLOAD_TIMEOUT,
+  DEFAULT_DOWNLOAD_QUALITY,
+  DEFAULT_DOWNLOAD_RETRIES,
+  MAX_DOWNLOAD_RETRIES,
   MAX_TIMER_SECONDS,
   VALID_DETECTION_MODES,
   VALID_QUALITIES,
@@ -35,6 +38,19 @@ function seconds(value: string): number {
     parsed > MAX_TIMER_SECONDS
   ) {
     throw new InvalidArgumentError(`Expected an integer from 1 to ${MAX_TIMER_SECONDS} seconds.`);
+  }
+  return parsed;
+}
+
+function retryCount(value: string): number {
+  const parsed = Number(value);
+  if (
+    !/^\d+$/.test(value) ||
+    !Number.isSafeInteger(parsed) ||
+    parsed < 0 ||
+    parsed > MAX_DOWNLOAD_RETRIES
+  ) {
+    throw new InvalidArgumentError(`Expected an integer from 0 to ${MAX_DOWNLOAD_RETRIES}.`);
   }
   return parsed;
 }
@@ -126,12 +142,7 @@ program
       command: Command
     ) => {
       const { cookiesFile, ...recordOptions } = options;
-      const cookies = cookiesFile
-        ? (await readFile(cookiesFile, 'utf8')).trim()
-        : (options.cookies ?? process.env.DY_REC_COOKIES?.trim());
-      if (cookies && /[\r\n]/.test(cookies)) {
-        throw new Error('Cookie header must be a single line.');
-      }
+      const cookies = await resolveCookieHeader({ cookies: options.cookies, cookiesFile });
       if (options.mode === 'browser' && command.getOptionValueSource('quality') === 'cli') {
         Logger.warn('浏览器模式会自动选择画质，--quality 仅用于 API 检测。');
       }
@@ -173,9 +184,33 @@ program
   )
   .option('--headful', 'Show browser window (for debugging)')
   .option('--overwrite', 'Replace an existing output file after a successful download')
-  .action(async (url: string, options: Omit<DownloadOptions, 'url'>) => {
-    await downloadVideo({ ...options, url });
-  });
+  .addOption(
+    new Option('-q, --quality <quality>', 'Preferred download quality')
+      .choices(VALID_QUALITIES)
+      .default(DEFAULT_DOWNLOAD_QUALITY)
+  )
+  .option(
+    '--retries <count>',
+    'Retry attempts for capture and transfer',
+    retryCount,
+    DEFAULT_DOWNLOAD_RETRIES
+  )
+  .option('--quiet', 'Only print the output path on stdout')
+  .addOption(new Option('--cookies <cookies>', 'Douyin Cookie header').conflicts('cookiesFile'))
+  .option('--cookies-file <path>', 'Read the Douyin Cookie header from a file', filePath)
+  .action(
+    async (
+      url: string,
+      options: Omit<DownloadOptions, 'url' | 'cookies'> & {
+        cookies?: string;
+        cookiesFile?: string;
+      }
+    ) => {
+      const { cookiesFile, ...downloadOptions } = options;
+      const cookies = await resolveCookieHeader({ cookies: options.cookies, cookiesFile });
+      await downloadVideo({ ...downloadOptions, url, cookies });
+    }
+  );
 
 void program.parseAsync().catch((error: unknown) => {
   Logger.error(`\n[Error] ${getErrorMessage(error)}`);

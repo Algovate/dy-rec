@@ -10,6 +10,7 @@
 - **多格式支持**: 支持 FLV 和 M3U8 (HLS) 流录制
 - **多种输出格式**: MP4、TS、Fragmented MP4，支持边录边播和中断安全
 - **短视频下载**: 支持下载抖音短视频（支持短链和完整链接）
+- **下载增强**: 画质档位选择、分阶段失败重试、断点续传、受限视频 Cookie、静默输出路径
 - **自动重连**: 录制中断时自动检测并重连
 - **房间监控**: 自动监控多个直播间，开播时自动开始录制
 - **分段录制**: 支持按时长分段录制，避免单个文件过大
@@ -18,7 +19,7 @@
 ## 要求
 
 - Node.js 18+
-- FFmpeg 和 ffprobe（需安装并配置到 PATH）
+- FFmpeg 和 ffprobe（录制功能必需；短视频下载仅在合并独立音轨时需要，普通视频缺少 FFmpeg 也可下载）
 - npm 或 yarn
 
 ## 安装
@@ -79,9 +80,18 @@ node dist/cli.js download 'https://v.douyin.com/xxxxxx/'
 
 # 指定输出文件名
 node dist/cli.js download 'https://v.douyin.com/xxxxxx/' -o my_video.mp4
+
+# 指定画质（origin/uhd/hd/sd/ld，默认最高）
+node dist/cli.js download 'https://v.douyin.com/xxxxxx/' -q hd
+
+# 只输出文件路径，便于脚本消费
+file=$(node dist/cli.js download --quiet 'https://v.douyin.com/xxxxxx/')
+
+# 受限视频可带 Cookie
+node dist/cli.js download 'https://v.douyin.com/xxxxxx/' --cookies-file ./cookie.txt
 ```
 
-下载默认保留已有文件。需要重新下载并替换时，加上 `--overwrite`。
+下载默认保留已有文件，需要重新下载并替换时加上 `--overwrite`；失败重试次数可用 `--retries` 调整（默认 2）。
 
 ### 配置文件批量处理
 

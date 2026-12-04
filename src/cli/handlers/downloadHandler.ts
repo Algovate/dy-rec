@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import path from 'node:path';
+import { DEFAULT_DOWNLOAD_RETRIES, type Quality } from '../../constants.js';
 import { VideoDownloader } from '../../download/videoDownloader.js';
 import { DEFAULT_OUTPUT_DIR } from '../../constants.js';
 import { Logger } from '../../utils/logger.js';
@@ -12,70 +13,103 @@ export interface DownloadOptions {
   timeout?: number;
   headful?: boolean;
   overwrite?: boolean;
+  quality?: Quality;
+  retries?: number;
+  quiet?: boolean;
+  cookies?: string;
 }
 
 /**
  * Download video handler
+ *
+ * 输出约定：stdout 只写最终产物路径（脚本可直接消费），其余日志走 stderr。
  */
 export async function downloadVideo(options: DownloadOptions): Promise<void> {
-  const { url, output, outdir = DEFAULT_OUTPUT_DIR, timeout, headful, overwrite } = options;
-
-  Logger.log(chalk.blue('\n=== Douyin Video Downloader ===\n'));
-  Logger.verbose(`URL: ${url}`);
-  Logger.verbose(`Output directory: ${outdir}\n`);
-
-  const downloader = new VideoDownloader({
-    headless: !headful,
-    timeout: timeout === undefined ? undefined : timeout * 1000,
+  const {
+    url,
+    output,
+    outdir = DEFAULT_OUTPUT_DIR,
+    timeout,
+    headful,
     overwrite,
-  });
+    quality,
+    retries,
+    quiet,
+    cookies,
+  } = options;
 
-  let destination: string | { outputDir: string } = { outputDir: outdir };
-  if (output && path.isAbsolute(output)) {
-    destination = output;
-  } else if (output) {
-    const relativePath = path.normalize(output);
-    if (relativePath === '..' || relativePath.startsWith(`..${path.sep}`)) {
-      throw new Error('相对输出路径必须位于 --outdir 内');
+  Logger.setStderr(true);
+  Logger.setQuiet(!!quiet);
+
+  try {
+    Logger.log(chalk.blue('\n=== Douyin Video Downloader ===\n'));
+    Logger.verbose(`URL: ${url}`);
+    Logger.verbose(`Output directory: ${outdir}\n`);
+
+    const downloader = new VideoDownloader({
+      headless: !headful,
+      timeout: timeout === undefined ? undefined : timeout * 1000,
+      overwrite,
+      quality,
+      retries: retries ?? DEFAULT_DOWNLOAD_RETRIES,
+      cookies,
+    });
+
+    let destination: string | { outputDir: string } = { outputDir: outdir };
+    if (output && path.isAbsolute(output)) {
+      destination = output;
+    } else if (output) {
+      const relativePath = path.normalize(output);
+      if (relativePath === '..' || relativePath.startsWith(`..${path.sep}`)) {
+        throw new Error('相对输出路径必须位于 --outdir 内');
+      }
+      destination = path.join(outdir, relativePath);
     }
-    destination = path.join(outdir, relativePath);
-  }
 
-  const downloadStartTime = new Date().toISOString();
-  const result = await downloader.download(url, destination);
-  const downloadEndTime = new Date().toISOString();
-  const downloadDuration = Math.floor(
-    (new Date(downloadEndTime).getTime() - new Date(downloadStartTime).getTime()) / 1000
-  );
+    const downloadStartTime = new Date().toISOString();
+    const result = await downloader.download(url, destination);
+    const downloadEndTime = new Date().toISOString();
+    const downloadDuration = Math.floor(
+      (new Date(downloadEndTime).getTime() - new Date(downloadStartTime).getTime()) / 1000
+    );
 
-  if (!result.success) {
-    throw new Error(`下载失败: ${result.error}`);
-  }
+    if (!result.success) {
+      throw new Error(`下载失败: ${result.error}`);
+    }
 
-  Logger.success(`\n✓ 下载完成: ${result.outputPath}`);
-  await writeDownloadMetadata(
-    result.outputPath,
-    {
-      videoId: result.videoId,
-      anchorName: result.metadata?.anchorName || 'unknown',
-      title: result.metadata?.title || 'unknown',
-      description: result.metadata?.description,
-      publishTime: result.metadata?.publishTime,
-      publishTimestamp: result.metadata?.publishTimestamp,
-      publishTimeISO: result.metadata?.publishTimeISO,
-      sourceUrl: result.sourceUrl,
-      finalUrl: result.finalUrl,
-      videoUrl: result.videoUrl,
-      stats: result.metadata?.stats,
-      download: {
-        startTime: downloadStartTime,
-        endTime: downloadEndTime,
-        duration: downloadDuration,
+    Logger.success(`\n✓ 下载完成: ${result.outputPath}`);
+    await writeDownloadMetadata(
+      result.outputPath,
+      {
+        videoId: result.videoId,
+        anchorName: result.metadata?.anchorName || 'unknown',
+        title: result.metadata?.title || 'unknown',
+        description: result.metadata?.description,
+        publishTime: result.metadata?.publishTime,
+        publishTimestamp: result.metadata?.publishTimestamp,
+        publishTimeISO: result.metadata?.publishTimeISO,
+        sourceUrl: result.sourceUrl,
+        finalUrl: result.finalUrl,
+        videoUrl: result.videoUrl,
+        stats: result.metadata?.stats,
+        download: {
+          startTime: downloadStartTime,
+          endTime: downloadEndTime,
+          duration: downloadDuration,
+        },
+        file: {
+          size: result.fileSize || 0,
+        },
+        quality: result.quality,
+        verified: result.verified,
       },
-      file: {
-        size: result.fileSize || 0,
-      },
-    },
-    overwrite
-  );
+      overwrite
+    );
+
+    // stdout 只写路径，供脚本直接消费
+    process.stdout.write(result.outputPath + '\n');
+  } finally {
+    Logger.setQuiet(false);
+    Logger.setStderr(false);
+  }
 }
