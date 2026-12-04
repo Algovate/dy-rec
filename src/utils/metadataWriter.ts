@@ -1,6 +1,10 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { createRequire } from 'node:module';
 import { Logger } from './logger.js';
+
+const require = createRequire(import.meta.url);
+const { version: PACKAGE_VERSION } = require('../../package.json') as { version: string };
 
 export interface RecordingMetadata {
   type: 'recording';
@@ -102,7 +106,7 @@ export async function writeRecordingMetadata(
         path: videoPath,
         size: fileSize ?? metadata.file.size,
       },
-      version: '0.1.0',
+      version: PACKAGE_VERSION,
     };
 
     const metadataPath = getMetadataPath(videoPath);
@@ -149,7 +153,7 @@ export async function writeDownloadMetadata(
         path: videoPath,
         size: fileSize ?? 0,
       },
-      version: '0.1.0',
+      version: PACKAGE_VERSION,
     };
 
     const metadataPath = getMetadataPath(videoPath);

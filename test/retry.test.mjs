@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { VideoDownloader } from '../dist/download/videoDownloader.js';
+import { AppError } from '../dist/utils/errors.js';
 
 async function fixture(t, handler) {
   const directory = await mkdtemp(join(tmpdir(), 'dy-rec-retry-test-'));
@@ -91,6 +92,24 @@ test('reports failure after exhausting retries', { timeout: 15000 }, async (t) =
 
   assert.equal(result.success, false);
   assert.equal(attempts, 2);
+});
+
+test('does not retry deterministic capture errors', async (t) => {
+  const capture = t.mock.method(VideoDownloader.prototype, 'captureVideoUrl', async () => {
+    throw new AppError('链接无法解析', 'INVALID_INPUT');
+  });
+
+  const directory = await mkdtemp(join(tmpdir(), 'dy-rec-no-retry-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  const result = await new VideoDownloader({ retries: 2 }).download(
+    'https://v.douyin.com/broken/',
+    join(directory, 'clip.mp4')
+  );
+
+  assert.equal(result.success, false);
+  assert.equal(result.errorCode, 'INVALID_INPUT');
+  assert.equal(capture.mock.callCount(), 1, '确定性错误不应重试');
 });
 
 test('resumes a partial transfer when the server supports range', async (t) => {

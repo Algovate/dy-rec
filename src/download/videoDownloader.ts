@@ -13,7 +13,12 @@ import {
   type Quality,
 } from '../constants.js';
 import { Logger } from '../utils/logger.js';
-import { AppError, getErrorMessage } from '../utils/errors.js';
+import {
+  AppError,
+  classifyDownloadError,
+  getErrorMessage,
+  type DownloadErrorCode,
+} from '../utils/errors.js';
 import { hasBinary, ffmpegBinary, missingBinaryError } from '../utils/binaries.js';
 import { parseCookieHeader } from '../utils/cookies.js';
 import { DOUYIN_REFERER, muxMedia, resolveMediaSources, type MediaSources } from './douyinMedia.js';
@@ -65,6 +70,7 @@ export interface DownloadResult {
   verified: boolean;
   metadata?: VideoMetadata;
   error?: string;
+  errorCode?: DownloadErrorCode;
 }
 
 type RetryPhase = 'capture' | 'transfer';
@@ -84,8 +90,15 @@ function httpStatusError(message: string, status: number): Error {
 }
 
 function isRetryableCapture(error: unknown): boolean {
-  // 缺少依赖、参数错误重试没有意义
-  if (error instanceof AppError && error.code === 'MISSING_DEPENDENCY') return false;
+  // 缺少依赖、链接无效、契约漂移都是确定性失败，重试没有意义
+  if (
+    error instanceof AppError &&
+    (error.code === 'MISSING_DEPENDENCY' ||
+      error.code === 'INVALID_INPUT' ||
+      error.code === 'CONTRACT_DRIFT')
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -212,6 +225,7 @@ export class VideoDownloader {
         metadata,
       };
     } catch (error) {
+      const errorCode = classifyDownloadError(error);
       Logger.error(`[VideoDownloader] 下载失败: ${getErrorMessage(error)}`);
       return {
         success: false,
@@ -224,6 +238,7 @@ export class VideoDownloader {
         verified,
         metadata,
         error: getErrorMessage(error),
+        errorCode,
       };
     } finally {
       await this.close();

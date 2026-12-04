@@ -4,10 +4,15 @@ import { createRequire } from 'node:module';
 import { Command, InvalidArgumentError, Option } from 'commander';
 import { recordSingleRoom, type RecordOptions } from './cli/handlers/recordHandler.js';
 import { recordWithConfig, watchRooms } from './cli/handlers/configHandler.js';
-import { downloadMany, type BatchDownloadOptions } from './cli/handlers/batchDownloadHandler.js';
+import {
+  BatchDownloadError,
+  downloadMany,
+  type BatchDownloadOptions,
+  type BatchSummary,
+} from './cli/handlers/batchDownloadHandler.js';
 import { runDoctor } from './cli/handlers/doctorHandler.js';
 import { resolveCookieHeader } from './cli/cookies.js';
-import { getErrorMessage } from './utils/errors.js';
+import { classifyDownloadError, getErrorMessage, getExitCode } from './utils/errors.js';
 import { Logger } from './utils/logger.js';
 import { extractRoomId } from './utils/roomId.js';
 import {
@@ -56,6 +61,10 @@ function retryCount(value: string): number {
     throw new InvalidArgumentError(`Expected an integer from 0 to ${MAX_DOWNLOAD_RETRIES}.`);
   }
   return parsed;
+}
+
+function writeJson(value: unknown): void {
+  process.stdout.write(JSON.stringify(value, null, 2) + '\n');
 }
 
 function concurrencyCount(value: string): number {
@@ -223,6 +232,7 @@ program
     DEFAULT_DOWNLOAD_RETRIES
   )
   .option('--quiet', 'Only print the output path on stdout')
+  .option('--json', 'Print a JSON result document on stdout')
   .addOption(new Option('--cookies <cookies>', 'Douyin Cookie header').conflicts('cookiesFile'))
   .option('--cookies-file <path>', 'Read the Douyin Cookie header from a file', filePath)
   .action(
@@ -233,9 +243,33 @@ program
         cookiesFile?: string;
       }
     ) => {
-      const { cookiesFile, ...batchOptions } = options;
+      const { cookiesFile, json, ...batchOptions } = options;
       const cookies = await resolveCookieHeader({ cookies: options.cookies, cookiesFile });
-      await downloadMany({ ...batchOptions, urls, cookies });
+
+      try {
+        const summary = await downloadMany({ ...batchOptions, urls, cookies, json });
+        if (json) writeJson(summary);
+      } catch (error) {
+        if (!json) throw error;
+
+        const summary: BatchSummary =
+          error instanceof BatchDownloadError
+            ? error.summary
+            : {
+                total: urls.length,
+                succeeded: 0,
+                failed: urls.length,
+                results: urls.map((url) => ({
+                  url,
+                  success: false,
+                  error: getErrorMessage(error),
+                  code: classifyDownloadError(error),
+                })),
+              };
+        writeJson(summary);
+        process.exitCode =
+          error instanceof BatchDownloadError ? error.exitCode : getExitCode(error);
+      }
     }
   );
 
@@ -248,7 +282,28 @@ program
     process.exitCode = await runDoctor(options);
   });
 
-void program.parseAsync().catch((error: unknown) => {
+program.exitOverride();
+// 子命令需要单独覆盖，否则其参数错误仍会直接 process.exit(1)
+for (const command of program.commands) command.exitOverride();
+
+void program.parseAsync(process.argv).catch((error: unknown) => {
+  const commanderCode = (error as { code?: string }).code;
+
+  // help/version 已由 commander 输出，不算失败
+  if (
+    commanderCode === 'commander.helpDisplayed' ||
+    commanderCode === 'commander.version' ||
+    commanderCode === 'commander.help'
+  ) {
+    process.exitCode = 0;
+    return;
+  }
+  // 参数错误统一为退出码 2（commander 已自行打印错误信息）
+  if (commanderCode?.startsWith('commander.')) {
+    process.exitCode = 2;
+    return;
+  }
+
   Logger.error(`\n[Error] ${getErrorMessage(error)}`);
-  process.exitCode = 1;
+  process.exitCode = error instanceof BatchDownloadError ? error.exitCode : getExitCode(error);
 });

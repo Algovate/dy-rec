@@ -1,5 +1,6 @@
 import type { HTTPResponse, Page } from 'puppeteer';
 import { DOUYIN_VIDEO_BASE_URL } from '../constants.js';
+import { AppError } from '../utils/errors.js';
 
 export const MEDIA_CDN_URL = /^https:\/\/v\d+-web[a-z]*\.douyinvod\.com\//;
 
@@ -117,7 +118,13 @@ export async function loadVideoDetails(
         }),
     ]);
     if (!details) {
-      throw new Error('未能读取目标视频的播放信息，请检查链接或增大 --timeout 后重试');
+      // 页面是否已进入视频详情页，决定这是「链接无效」还是「契约漂移」
+      const finalUrl = typeof page.url === 'function' ? page.url() : '';
+      const reachedVideo = /\/video\/\d+/.test(finalUrl) || /[?&]modal_id=\d+/.test(finalUrl);
+      throw new AppError(
+        '未能读取目标视频的播放信息，请检查链接或增大 --timeout 后重试',
+        reachedVideo ? 'CONTRACT_DRIFT' : 'INVALID_INPUT'
+      );
     }
     return details;
   } finally {

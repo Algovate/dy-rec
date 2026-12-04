@@ -48,7 +48,8 @@ test('rejects invalid enums, durations, intervals, and extra arguments before do
 
   for (const [args, message] of invalidCases) {
     const result = runCli(...args);
-    assert.equal(result.status, 1, args.join(' '));
+    // 参数错误统一为退出码 2
+    assert.equal(result.status, 2, args.join(' '));
     assert.match(result.output, message, args.join(' '));
   }
 });
@@ -60,14 +61,14 @@ test('a video link or share code at the default record entry points to download'
     'https://www.douyin.com/video/7643476113360014619',
   ]) {
     const result = runCli(input);
-    assert.equal(result.status, 1);
+    assert.equal(result.status, 2);
     assert.match(result.output, /download </);
   }
 });
 
 test('unknown options do not echo inline Cookie values', () => {
   const result = runCli('batch', '--cookies=TEST_PLACEHOLDER');
-  assert.equal(result.status, 1);
+  assert.equal(result.status, 2);
   assert.match(result.output, /--cookies=\[redacted\]/);
   assert.doesNotMatch(result.output, /TEST_PLACEHOLDER/);
 });

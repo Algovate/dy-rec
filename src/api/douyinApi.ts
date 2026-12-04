@@ -1,11 +1,6 @@
 import axios, { AxiosProxyConfig } from 'axios';
 import { abSign } from './abSign.js';
-import {
-  DEFAULT_USER_AGENT,
-  DEFAULT_COOKIE,
-  DOUYIN_LIVE_BASE_URL,
-  ROOM_STATUS_LIVE,
-} from '../constants.js';
+import { DEFAULT_USER_AGENT, DOUYIN_LIVE_BASE_URL, ROOM_STATUS_LIVE } from '../constants.js';
 import { extractRoomId } from '../utils/roomId.js';
 import { toHttps } from '../utils/streamUrl.js';
 
@@ -78,8 +73,8 @@ export class DouyinApi {
       Origin: DOUYIN_LIVE_BASE_URL,
     };
 
-    // 设置默认 Cookie（如果没有提供）
-    headers['Cookie'] = this.cookies || DEFAULT_COOKIE;
+    // 仅在显式提供 Cookie 时发送；不再内置默认凭证
+    if (this.cookies) headers['Cookie'] = this.cookies;
 
     return headers;
   }

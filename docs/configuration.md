@@ -92,7 +92,7 @@
 
 API 配置：
 
-- `cookies`: API 模式需要的 Cookie
+- `cookies`: API 模式需要的 Cookie（不提供时不会发送内置默认 Cookie；混合模式会自动回退到浏览器）
 - `proxy`: 代理设置（可选）
 
 ### `browser`

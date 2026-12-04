@@ -105,6 +105,7 @@ node dist/cli.js download <urls...> [options]
 - `-q, --quality <quality>`: 下载画质档位，默认 `origin`（最高可用）。`uhd` 优先 1080 及以上，`hd` / `sd` 分别优先 ≤720 / ≤480 中的最高档，`ld` 取最低档；没有满足上限的档时退到最低可用档。
 - `--retries <count>`: 失败重试次数（0-10，默认 2）。获取播放信息与下载媒体分阶段重试；媒体传输在服务端支持 `Range` 时断点续传。
 - `--quiet`: 只在 stdout 输出最终文件路径，日志与进度写入 stderr，便于脚本使用。
+- `--json`: 以 JSON 输出结构化结果（stdout），不再打印路径；适合自动化流水线。
 - `--cookies <cookies>` / `--cookies-file <path>`: 访问受限或需登录视频的 Cookie header，二者互斥；也可通过环境变量 `DY_REC_COOKIES` 提供。
 
 `download` 的别名是 `d` 和 `get`。
@@ -130,7 +131,7 @@ node dist/cli.js download --file urls.txt --concurrency 3
 node dist/cli.js download --file urls.txt --quiet
 ```
 
-批量模式下单条失败不会中断其余任务，结束时以失败条数汇总；存在失败时退出码为 1。
+批量模式下单条失败不会中断其余任务，结束时以失败条数汇总。退出码沿用失败分类（单一类型时可能是 2/3/4）；多种类型混合时为 1。
 
 ### `doctor` - 环境与契约自检
 
@@ -146,6 +147,36 @@ node dist/cli.js doctor --url 'https://v.douyin.com/xxxxxx/'
 ```
 
 抖音改版后，用 `npm run fixture:record -- '<链接>'` 重新采集契约基线，详见 [契约文档](contracts/douyin-web.md)。
+
+## 退出码与 JSON 输出
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 成功 |
+| `1` | 一般失败（网络、HTTP 错误、输出已存在；批量中混合失败也归此类） |
+| `2` | 参数错误（命令选项非法、链接无法解析） |
+| `3` | 缺少依赖（如分离音轨需要 FFmpeg） |
+| `4` | 契约漂移（页面有效但读不到播放信息，疑似抖音改版） |
+
+`--json` 输出结构：
+
+```json
+{
+  "total": 1,
+  "succeeded": 1,
+  "failed": 0,
+  "results": [
+    {
+      "url": "https://v.douyin.com/xxxxxx/",
+      "success": true,
+      "outputPath": "./output/downloads/123.mp4",
+      "videoId": "123"
+    }
+  ]
+}
+```
+
+失败项的 `results` 会包含 `success: false`、`error` 与 `code`（取值同退出码表对应的错误码）。单条失败时，退出码沿用该失败的分类；批量混合失败时退出码为 `1`。
 
 ## 输出格式选择
 

@@ -1,10 +1,11 @@
 import chalk from 'chalk';
 import path from 'node:path';
 import { DEFAULT_DOWNLOAD_RETRIES, type Quality } from '../../constants.js';
-import { VideoDownloader } from '../../download/videoDownloader.js';
+import { VideoDownloader, type DownloadResult } from '../../download/videoDownloader.js';
 import { DEFAULT_OUTPUT_DIR } from '../../constants.js';
 import { Logger } from '../../utils/logger.js';
 import { writeDownloadMetadata } from '../../utils/metadataWriter.js';
+import { AppError } from '../../utils/errors.js';
 
 export interface DownloadOptions {
   url: string;
@@ -17,6 +18,8 @@ export interface DownloadOptions {
   retries?: number;
   quiet?: boolean;
   cookies?: string;
+  /** 结构化输出模式：不打印路径，由 CLI 输出 JSON */
+  json?: boolean;
 }
 
 /**
@@ -24,7 +27,7 @@ export interface DownloadOptions {
  *
  * 输出约定：stdout 只写最终产物路径（脚本可直接消费），其余日志走 stderr。
  */
-export async function downloadVideo(options: DownloadOptions): Promise<void> {
+export async function downloadVideo(options: DownloadOptions): Promise<DownloadResult> {
   const {
     url,
     output,
@@ -36,6 +39,7 @@ export async function downloadVideo(options: DownloadOptions): Promise<void> {
     retries,
     quiet,
     cookies,
+    json,
   } = options;
 
   Logger.enterScope({ quiet: !!quiet, stderr: true });
@@ -73,7 +77,7 @@ export async function downloadVideo(options: DownloadOptions): Promise<void> {
     );
 
     if (!result.success) {
-      throw new Error(`下载失败: ${result.error}`);
+      throw new AppError(`下载失败: ${result.error}`, result.errorCode ?? 'UNKNOWN');
     }
 
     Logger.success(`\n✓ 下载完成: ${result.outputPath}`);
@@ -105,8 +109,9 @@ export async function downloadVideo(options: DownloadOptions): Promise<void> {
       overwrite
     );
 
-    // stdout 只写路径，供脚本直接消费
-    process.stdout.write(result.outputPath + '\n');
+    // stdout 只写路径；--json 模式下由 CLI 统一输出结构化结果
+    if (!json) process.stdout.write(result.outputPath + '\n');
+    return result;
   } finally {
     Logger.exitScope();
   }
