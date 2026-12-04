@@ -84,25 +84,21 @@ export async function recordSingleRoom(options: RecordOptions): Promise<void> {
 
   // Determine output format
   const outputFormat = format as OutputFormat;
+  const segmentEnabled = Boolean(segment || segmentDuration !== undefined);
 
   // Generate filename first (needed for progress display path)
   const timestamp = getTimestamp();
   const anchorName = (streamInfo.anchorName || 'unknown').replace(/[^\w\s-]/g, '').trim();
-  // Determine file extension based on format and audio options
-  let fileExt: string;
-  if (outputFormat === 'ts') {
-    fileExt = 'ts';
-  } else {
-    fileExt = 'mp4'; // mp4 and fmp4 both use .mp4 extension
-  }
-  const filename = `douyin_${streamInfo.roomId}_${anchorName}_${timestamp}.${fileExt}`;
+  const fileExt = outputFormat === 'ts' ? 'ts' : 'mp4';
+  const baseFilename = `douyin_${streamInfo.roomId}_${anchorName}_${timestamp}`;
+  const filename = `${baseFilename}${segmentEnabled ? '_%03d' : ''}.${fileExt}`;
 
   // Create output path for progress display
   const outputPath = path.join(output, filename);
 
   // Create progress display (only for non-segment recorders)
   let progressDisplay: ProgressDisplay | null = null;
-  if (!segment) {
+  if (!segmentEnabled) {
     progressDisplay = new ProgressDisplay({
       outputPath,
       updateInterval: 1000, // Update every second
@@ -119,10 +115,11 @@ export async function recordSingleRoom(options: RecordOptions): Promise<void> {
   // Select recorder with progress callback
   let recorder: FlvRecorder | M3u8Recorder | SegmentRecorder;
 
-  if (segment) {
+  if (segmentEnabled) {
     recorder = new SegmentRecorder({
       outputDir: output,
-      segmentDuration: segmentDuration || 3600,
+      segmentDuration,
+      segmentFormat: outputFormat,
     });
   } else if (getStreamType(streamInfo.recordUrl) === 'm3u8') {
     // Use M3U8 Recorder for HLS streams
@@ -142,102 +139,33 @@ export async function recordSingleRoom(options: RecordOptions): Promise<void> {
 
   Logger.info(chalk.yellow('[2/3] Starting recording...'));
   Logger.info(`Output: ${filename}\n`);
-  if (!segment) {
+  if (!segmentEnabled) {
     Logger.gray('Press Ctrl+C to stop recording\n');
   }
 
   // Start recording
   const recordingStartTime = new Date().toISOString();
 
-  // Handle interrupt
-  const handleInterrupt = async () => {
-    if (progressDisplay) {
-      progressDisplay.stop();
+  let interrupted = false;
+  const handleInterrupt = () => {
+    if (interrupted) {
+      return;
     }
+    interrupted = true;
     Logger.warn('\n\n[Interrupt] Stopping recording...');
-    await recorder.stop();
-
-    let actualOutputPath: string;
-    if (recorder instanceof SegmentRecorder) {
-      actualOutputPath = outputPath;
-    } else {
-      const outputDir = output;
-      actualOutputPath = path.join(outputDir, filename);
-    }
-
-    // Write metadata even when interrupted
-    if (!segment && fs.existsSync(actualOutputPath)) {
-      try {
-        let finalSize: number | undefined;
-        try {
-          finalSize = fs.statSync(actualOutputPath).size;
-        } catch {
-          // Ignore file size errors
-        }
-
-        let recordingDuration: number | undefined;
-        try {
-          const recorderStatus = recorder.getStatus();
-          if (recorderStatus.startTime) {
-            recordingDuration = Math.floor((Date.now() - recorderStatus.startTime) / 1000);
-          }
-        } catch {
-          // Ignore if getStatus fails
-        }
-
-        const recordingEndTime = new Date().toISOString();
-        await writeRecordingMetadata(actualOutputPath, {
-          roomId: streamInfo.roomId,
-          anchorName: streamInfo.anchorName || 'unknown',
-          title: streamInfo.title || 'unknown',
-          streamInfo: {
-            mode: streamInfo.mode,
-            quality: streamInfo.quality,
-            recordUrl: streamInfo.recordUrl,
-            flvUrl: streamInfo.flvUrl,
-            hlsUrl: streamInfo.hlsUrl,
-            availableQualities: streamInfo.availableQualities,
-          },
-          recording: {
-            startTime: recordingStartTime,
-            endTime: recordingEndTime,
-            duration: recordingDuration,
-            format: outputFormat,
-
-            segmentEnabled: false,
-          },
-          file: {
-            size: finalSize,
-          },
-        });
-      } catch (error: any) {
-        Logger.verbose(`[Record Handler] Failed to write metadata: ${error.message}`);
-      }
-    }
-
-    if (progressDisplay) {
-      const stats = progressDisplay.getFinalStats();
-      Logger.info(`  Duration: ${stats.duration}`);
-      Logger.info(`  Size: ${stats.fileSize}\n`);
-    }
-    process.exit(0);
+    void recorder.stop();
   };
-
-  process.on('SIGINT', () => {
-    void handleInterrupt();
-  });
-  process.on('SIGTERM', () => {
-    void handleInterrupt();
-  });
+  process.on('SIGINT', handleInterrupt);
+  process.on('SIGTERM', handleInterrupt);
 
   try {
     let actualOutputPath: string;
 
     if (recorder instanceof SegmentRecorder) {
-      await recorder.record(streamInfo.recordUrl, filename.replace(/\.\w+$/, ''), {
+      await recorder.record(streamInfo.recordUrl, baseFilename, {
+        duration,
         cookies,
       });
-      // For segment recorder, outputPath is the directory
       actualOutputPath = outputPath;
     } else {
       actualOutputPath = await (recorder as FlvRecorder | M3u8Recorder).record(
@@ -262,6 +190,7 @@ export async function recordSingleRoom(options: RecordOptions): Promise<void> {
       // Ignore if getStatus fails
     }
 
+    const completionMessage = interrupted ? '\n\nRecording stopped.' : '\n\n✓ Recording completed!';
     // Stop progress display and show final stats
     if (progressDisplay) {
       let finalSize: number | undefined;
@@ -274,17 +203,17 @@ export async function recordSingleRoom(options: RecordOptions): Promise<void> {
       }
       progressDisplay.stop(finalSize);
       const stats = progressDisplay.getFinalStats();
-      Logger.success(`\n\n✓ Recording completed!`);
+      Logger.success(completionMessage);
       Logger.info(`  Output: ${filename}`);
       Logger.info(`  Duration: ${stats.duration}`);
       Logger.info(`  Size: ${stats.fileSize}\n`);
     } else {
-      Logger.success(`\n\n✓ Recording completed!`);
+      Logger.success(completionMessage);
       Logger.info(`  Output: ${filename}\n`);
     }
 
     // Write metadata (only for non-segment recordings)
-    if (!segment) {
+    if (!segmentEnabled && (!interrupted || fs.existsSync(actualOutputPath))) {
       try {
         let fileSize: number | undefined;
         try {
@@ -329,5 +258,8 @@ export async function recordSingleRoom(options: RecordOptions): Promise<void> {
       progressDisplay.stop();
     }
     throw error;
+  } finally {
+    process.off('SIGINT', handleInterrupt);
+    process.off('SIGTERM', handleInterrupt);
   }
 }

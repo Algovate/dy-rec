@@ -1,15 +1,18 @@
 import chalk from 'chalk';
-import * as path from 'path';
-import * as fs from 'fs';
-import { ConfigManager } from '../../config/configManager.js';
-import { TaskManager } from '../../core/taskManager.js';
+import { once } from 'node:events';
+import { ConfigManager, type RoomConfig } from '../../config/configManager.js';
+import { TaskManager, type TaskOutcome } from '../../core/taskManager.js';
 import { RoomWatcher } from '../../monitor/roomWatcher.js';
 import { extractRoomId } from '../../utils/roomId.js';
-import { DEFAULT_CONFIG_PATH, DEFAULT_MAX_CONCURRENT_TASKS } from '../../constants.js';
+import {
+  DEFAULT_MAX_CONCURRENT_TASKS,
+  DEFAULT_WATCH_INTERVAL,
+  MAX_TIMER_SECONDS,
+  VALID_QUALITIES,
+} from '../../constants.js';
 
 export interface ConfigOptions {
   file?: string;
-  watch?: boolean;
 }
 
 export interface WatchOptions {
@@ -17,226 +20,157 @@ export interface WatchOptions {
   interval?: number;
 }
 
-/**
- * Record using configuration file
- */
-export async function recordWithConfig(options: ConfigOptions): Promise<void> {
-  const { file = DEFAULT_CONFIG_PATH, watch } = options;
+type BatchSummary = Record<TaskOutcome, number>;
 
-  console.log(chalk.blue('\n=== Douyin Live Recorder (Config Mode) ===\n'));
+function getActiveRooms(configManager: ConfigManager): Map<string, RoomConfig> {
+  const rooms = new Map<string, RoomConfig>();
+  for (const room of configManager.getRooms()) {
+    if (typeof room.url !== 'string') {
+      throw new Error('Every enabled room must have a URL or numeric room ID');
+    }
 
-  // Load config
-  const configManager = new ConfigManager(file);
-  const config = await configManager.loadConfig();
-  const rooms = configManager.getRooms();
+    const roomId = extractRoomId(room.url);
+    if (rooms.has(roomId)) {
+      throw new Error(`Duplicate enabled room ID: ${roomId}`);
+    }
+    if (room.quality !== undefined && !VALID_QUALITIES.includes(room.quality)) {
+      throw new Error(`Invalid quality for room ${roomId}: ${room.quality}`);
+    }
+    rooms.set(roomId, room);
+  }
 
-  if (rooms.length === 0) {
+  if (rooms.size === 0) {
     throw new Error('No enabled rooms found in configuration');
   }
-
-  console.log(chalk.cyan(`Loaded ${rooms.length} room(s) from config\n`));
-
-  // If watch mode is enabled
-  if (watch || config.watch?.enabled) {
-    await watchRooms({ file, interval: config.watch?.interval });
-    return;
-  }
-
-  // Create task manager
-  const taskManager = new TaskManager({
-    maxConcurrent: DEFAULT_MAX_CONCURRENT_TASKS,
-  });
-
-  // Add recording tasks for all rooms
-  for (const room of rooms) {
-    await taskManager.addTask(room.url, config, {
-      duration: null,
-    });
-  }
-
-  // Handle interrupt
-  const handleInterrupt = async () => {
-    console.log(chalk.yellow('\n\n[Interrupt] Stopping all recordings...'));
-    await taskManager.stopAll();
-    process.exit(0);
-  };
-
-  process.on('SIGINT', () => {
-    void handleInterrupt();
-  });
-  process.on('SIGTERM', () => {
-    void handleInterrupt();
-  });
-
-  // Helper function to format seconds to HH:MM:SS
-  const formatDuration = (seconds: number): string => {
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const secs = seconds % 60;
-    return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
-
-  // Helper function to format file size
-  const formatFileSize = (bytes: number): string => {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
-    const value = bytes / Math.pow(k, i);
-    return `${value.toFixed(i === 0 ? 0 : 1)} ${sizes[i]}`;
-  };
-
-  // Helper function to get file size from output directory
-  const getFileSize = (outputDir: string, roomId: string): number => {
-    try {
-      // Try to find the most recent file for this room
-      if (fs.existsSync(outputDir)) {
-        const files = fs.readdirSync(outputDir);
-        const roomFiles = files.filter((f) => f.startsWith(`douyin_${roomId}_`));
-        if (roomFiles.length > 0) {
-          // Sort by modification time (newest first)
-          const sortedFiles = roomFiles.sort((a, b) => {
-            const statA = fs.statSync(path.join(outputDir, a));
-            const statB = fs.statSync(path.join(outputDir, b));
-            return statB.mtimeMs - statA.mtimeMs;
-          });
-          const latestFile = sortedFiles[0];
-          const filePath = path.join(outputDir, latestFile);
-          const stats = fs.statSync(filePath);
-          return stats.size;
-        }
-      }
-    } catch {
-      // Ignore errors
-    }
-    return 0;
-  };
-
-  // Periodically show status
-  setInterval(() => {
-    const statuses = taskManager.getAllStatus();
-    if (statuses.length > 0) {
-      console.log(chalk.cyan(`\n[Status] Active tasks: ${statuses.length}`));
-      for (const status of statuses) {
-        const outputDir = config.output?.dir || './output/recordings';
-        const fileSize = getFileSize(outputDir, status.roomId);
-        const duration = formatDuration(status.elapsed);
-        const sizeStr = fileSize > 0 ? formatFileSize(fileSize) : '--';
-
-        // Build status line
-        let statusLine = `  - ${chalk.yellow(status.roomId)}: ${chalk.green(status.status)}`;
-
-        // Add anchor name if available
-        if (status.streamInfo?.anchorName) {
-          statusLine += ` | ${chalk.cyan(status.streamInfo.anchorName)}`;
-        }
-
-        // Add duration and size
-        statusLine += ` | ${chalk.blue(`Duration: ${duration}`)} | ${chalk.magenta(`Size: ${sizeStr}`)}`;
-
-        // Add recorder duration if available
-        if (status.recorderStatus?.duration && status.recorderStatus.duration !== '00:00:00') {
-          statusLine += ` | ${chalk.gray(`FFmpeg: ${status.recorderStatus.duration}`)}`;
-        }
-
-        console.log(statusLine);
-
-        // Show error if any
-        if (status.error) {
-          console.log(chalk.red(`    Error: ${status.error}`));
-        }
-      }
-    }
-  }, 10000);
-
-  // Wait for all tasks to complete (actually runs until interrupted)
-  await new Promise(() => {});
+  return rooms;
 }
 
 /**
- * Watch mode handler
+ * Record each configured room once and wait for its result.
+ */
+export async function recordWithConfig(options: ConfigOptions): Promise<BatchSummary> {
+  console.log(chalk.blue('\n=== Douyin Live Recorder (Batch Mode) ===\n'));
+
+  const configManager = new ConfigManager(options.file);
+  const config = await configManager.loadConfig();
+  const rooms = getActiveRooms(configManager);
+  console.log(chalk.cyan(`Loaded ${rooms.size} room(s) from config\n`));
+
+  const taskManager = new TaskManager({ maxConcurrent: DEFAULT_MAX_CONCURRENT_TASKS });
+  let stopRequested: Promise<void> | undefined;
+  const handleInterrupt = () => {
+    if (stopRequested) return;
+    console.log(chalk.yellow('\n[Interrupt] Stopping all recordings...'));
+    stopRequested = taskManager.stopAll();
+  };
+
+  const statusTimer = setInterval(() => {
+    const tasks = taskManager.getAllStatus();
+    if (tasks.length === 0) return;
+    console.log(chalk.cyan(`\n[Status] Active tasks: ${tasks.length}`));
+    for (const task of tasks) {
+      const anchor = task.streamInfo?.anchorName;
+      const duration = task.recorderStatus?.duration;
+      console.log(
+        `  ${task.roomId}${anchor ? ` (${anchor})` : ''}: ${task.status}, elapsed ${task.elapsed}s${duration && duration !== '00:00:00' ? `, FFmpeg ${duration}` : ''}`
+      );
+    }
+  }, 10_000).unref();
+
+  process.on('SIGINT', handleInterrupt);
+  process.on('SIGTERM', handleInterrupt);
+  try {
+    const tasks = await Promise.all(
+      Array.from(rooms, ([roomId, room]) =>
+        taskManager.addTask(roomId, config, { quality: room.quality })
+      )
+    );
+    const outcomes = await Promise.all(tasks.map(({ result }) => result));
+    const summary: BatchSummary = { completed: 0, offline: 0, failed: 0, stopped: 0 };
+    for (const outcome of outcomes) {
+      summary[outcome]++;
+    }
+    console.log(
+      chalk.cyan(
+        `\n[Batch Summary] ${summary.completed} completed, ${summary.offline} offline, ${summary.failed} failed, ${summary.stopped} stopped`
+      )
+    );
+    if (summary.failed > 0) {
+      throw new Error(`Batch recording failed for ${summary.failed} room(s)`);
+    }
+    return summary;
+  } finally {
+    clearInterval(statusTimer);
+    process.off('SIGINT', handleInterrupt);
+    process.off('SIGTERM', handleInterrupt);
+    await (stopRequested ?? taskManager.stopAll());
+  }
+}
+
+/**
+ * Watch configured rooms until interrupted.
  */
 export async function watchRooms(options: WatchOptions): Promise<void> {
-  const { file = DEFAULT_CONFIG_PATH, interval } = options;
-
   console.log(chalk.blue('\n=== Douyin Live Recorder (Watch Mode) ===\n'));
 
-  // Load config
-  const configManager = new ConfigManager(file);
+  const configManager = new ConfigManager(options.file);
   const config = await configManager.loadConfig();
-  const rooms = configManager.getRooms();
-
-  if (rooms.length === 0) {
-    throw new Error('No enabled rooms found in configuration');
+  const rooms = getActiveRooms(configManager);
+  const seconds =
+    options.interval ??
+    (config.watch?.interval === undefined ? DEFAULT_WATCH_INTERVAL : config.watch.interval);
+  if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > MAX_TIMER_SECONDS) {
+    throw new Error(
+      `Watch interval must be a whole number of seconds from 1 to ${MAX_TIMER_SECONDS}`
+    );
   }
 
-  console.log(chalk.cyan(`Watching ${rooms.length} room(s)\n`));
+  console.log(chalk.cyan(`Watching ${rooms.size} room(s)\n`));
 
-  // Create task manager
-  const taskManager = new TaskManager({
-    maxConcurrent: DEFAULT_MAX_CONCURRENT_TASKS,
-  });
-
-  // Extract room IDs
-  const roomIds = rooms
-    .map((room) => {
-      try {
-        return extractRoomId(room.url);
-      } catch {
-        return null;
-      }
-    })
-    .filter((id): id is string => Boolean(id));
-
-  // Create watcher
+  const taskManager = new TaskManager({ maxConcurrent: DEFAULT_MAX_CONCURRENT_TASKS });
   const watcher = new RoomWatcher({
-    interval: (interval || config.watch?.interval || 60) * 1000,
+    interval: seconds * 1000,
     autoStart: config.watch?.autoStart !== false,
     cookies: config.api?.cookies,
     proxy: config.api?.proxy,
     onLiveStart: async (roomId, roomInfo) => {
       console.log(chalk.green(`\n[Live Start] Room ${roomId}: ${roomInfo.anchorName}`));
       console.log(chalk.green(`  Title: ${roomInfo.title}`));
-
-      // Start recording
-      const room = rooms.find((r) => extractRoomId(r.url) === roomId);
+      const room = rooms.get(roomId);
       if (room && !taskManager.hasTask(roomId)) {
-        await taskManager.addTask(room.url, config, {
-          duration: null,
-        });
+        await taskManager.addTask(roomId, config, { quality: room.quality });
       }
     },
     onLiveEnd: async (roomId, recordingInfo) => {
       console.log(chalk.yellow(`\n[Live End] Room ${roomId}`));
       console.log(
-        chalk.yellow(`  Recorded for ${Math.floor((recordingInfo.duration || 0) / 60)} minutes`)
+        chalk.yellow(`  Live for ${Math.floor((recordingInfo.duration ?? 0) / 60)} minutes`)
       );
-
-      // Stop recording
-      if (taskManager.hasTask(roomId)) {
-        await taskManager.stopTask(roomId);
-      }
+      await taskManager.stopTask(roomId);
     },
   });
 
-  // Start watching
-  await watcher.watch(roomIds);
-
-  // Handle interrupt
-  const handleInterrupt = async () => {
-    console.log(chalk.yellow('\n\n[Interrupt] Stopping...'));
+  const shutdown = new AbortController();
+  const interrupted = once(shutdown.signal, 'abort');
+  const handleInterrupt = () => {
+    if (shutdown.signal.aborted) return;
+    console.log(chalk.yellow('\n[Interrupt] Stopping...'));
     watcher.stop();
-    await taskManager.stopAll();
-    process.exit(0);
+    shutdown.abort();
   };
 
-  process.on('SIGINT', () => {
-    void handleInterrupt();
-  });
-  process.on('SIGTERM', () => {
-    void handleInterrupt();
-  });
-
-  // Wait (actually runs until interrupted)
-  await new Promise(() => {});
+  process.on('SIGINT', handleInterrupt);
+  process.on('SIGTERM', handleInterrupt);
+  try {
+    await Promise.race([watcher.watch([...rooms.keys()]), interrupted]);
+    await interrupted;
+  } finally {
+    watcher.stop();
+    try {
+      await Promise.all([watcher.waitForPoll(), taskManager.stopAll()]);
+    } finally {
+      process.off('SIGINT', handleInterrupt);
+      process.off('SIGTERM', handleInterrupt);
+    }
+  }
 }

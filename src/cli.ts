@@ -1,17 +1,14 @@
 #!/usr/bin/env node
 
-import { Command } from 'commander';
-import chalk from 'chalk';
-import { recordSingleRoom, RecordOptions } from './cli/handlers/recordHandler.js';
-import {
-  recordWithConfig,
-  watchRooms,
-  ConfigOptions,
-  WatchOptions,
-} from './cli/handlers/configHandler.js';
-import { downloadVideo, DownloadOptions } from './cli/handlers/downloadHandler.js';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { Command, InvalidArgumentError, Option } from 'commander';
+import { recordSingleRoom, type RecordOptions } from './cli/handlers/recordHandler.js';
+import { recordWithConfig, watchRooms } from './cli/handlers/configHandler.js';
+import { downloadVideo, type DownloadOptions } from './cli/handlers/downloadHandler.js';
 import { getErrorMessage } from './utils/errors.js';
 import { Logger } from './utils/logger.js';
+import { extractRoomId } from './utils/roomId.js';
 import {
   DEFAULT_RECORDINGS_DIR,
   DEFAULT_OUTPUT_DIR,
@@ -19,112 +16,168 @@ import {
   DEFAULT_DETECTION_MODE,
   DEFAULT_QUALITY,
   DEFAULT_FORMAT,
+  DEFAULT_SEGMENT_DURATION,
+  DEFAULT_DOWNLOAD_TIMEOUT,
+  MAX_TIMER_SECONDS,
+  VALID_DETECTION_MODES,
+  VALID_QUALITIES,
+  VALID_OUTPUT_FORMATS,
 } from './constants.js';
 
-const program = new Command();
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
 
-program
+function seconds(value: string): number {
+  const parsed = Number(value);
+  if (
+    !/^\d+$/.test(value) ||
+    !Number.isSafeInteger(parsed) ||
+    parsed < 1 ||
+    parsed > MAX_TIMER_SECONDS
+  ) {
+    throw new InvalidArgumentError(`Expected an integer from 1 to ${MAX_TIMER_SECONDS} seconds.`);
+  }
+  return parsed;
+}
+
+function recordRoom(value: string): string {
+  const input = value.trim();
+  if (!input) throw new InvalidArgumentError('请输入直播间 ID 或链接。');
+  if (/^(?:https?:\/\/)?(?:www\.)?douyin\.com\/video\//i.test(input)) {
+    throw new InvalidArgumentError('短视频链接请使用 download <url>。');
+  }
+  if (
+    /^(?:https?:\/\/)?v\.douyin\.com\//i.test(input) ||
+    (/^[\w-]+$/.test(input) && /[a-z]/i.test(input))
+  ) {
+    throw new InvalidArgumentError(
+      '录制直播需要数字房间 ID 或 live.douyin.com 直播间链接。短视频请使用 download <完整链接>。'
+    );
+  }
+  try {
+    extractRoomId(input);
+  } catch (error) {
+    throw new InvalidArgumentError(getErrorMessage(error));
+  }
+  return input;
+}
+
+function filePath(value: string): string {
+  if (!value.trim()) throw new InvalidArgumentError('Expected a non-empty path.');
+  return value;
+}
+
+function explicitConfig(options: { config: string }, command: Command): string | undefined {
+  return command.getOptionValueSource('config') === 'cli' ? options.config : undefined;
+}
+
+function writeCliError(message: string): void {
+  for (const argument of process.argv.slice(2)) {
+    if (argument.startsWith('--cookies=')) {
+      message = message.replaceAll(argument, '--cookies=[redacted]');
+    }
+  }
+  process.stderr.write(message);
+}
+
+const program = new Command()
   .name('dy-rec')
-  .description('Record/download Douyin live streams with advanced features')
-  .version('2.0.0')
-  .option('-v, --verbose', 'Show detailed debug information');
+  .description('Record Douyin live streams and download Douyin videos')
+  .version(version)
+  .option('-v, --verbose', 'Show detailed debug information')
+  .configureOutput({ writeErr: writeCliError })
+  .allowExcessArguments(false);
 
-// Helper to init logger
-const initLogger = () => {
-  const options = program.opts();
-  Logger.setVerbose(!!options.verbose);
-};
+program.hook('preAction', () => Logger.setVerbose(!!program.opts().verbose));
 
-// Record Command (Default)
 program
   .command('record', { isDefault: true })
   .alias('r')
-  .description('Record a single live room (Default command)')
-  .argument('<roomId>', 'Douyin live room ID or URL')
-  // Options
-  .option('-o, --output <dir>', 'Output directory', DEFAULT_RECORDINGS_DIR)
-  .option('-m, --mode <mode>', 'Detection mode: api, browser, or hybrid', DEFAULT_DETECTION_MODE)
-  .option('-q, --quality <quality>', 'Video quality: origin, uhd, hd, sd, ld', DEFAULT_QUALITY)
-  .option('--format <format>', 'Output format: mp4, ts, fmp4', DEFAULT_FORMAT)
-
-  .option('-d, --duration <seconds>', 'Recording duration in seconds', parseInt)
+  .description('Record a single live room (default command)')
+  .argument('<roomId>', 'Numeric room ID or Douyin live room URL', recordRoom)
+  .option('-o, --output <dir>', 'Output directory', filePath, DEFAULT_RECORDINGS_DIR)
+  .addOption(
+    new Option('-m, --mode <mode>', 'Detection mode')
+      .choices(VALID_DETECTION_MODES)
+      .default(DEFAULT_DETECTION_MODE)
+  )
+  .addOption(
+    new Option('-q, --quality <quality>', 'API video quality (browser uses automatic quality)')
+      .choices(VALID_QUALITIES)
+      .default(DEFAULT_QUALITY)
+  )
+  .addOption(
+    new Option('--format <format>', 'Output format')
+      .choices(VALID_OUTPUT_FORMATS)
+      .default(DEFAULT_FORMAT)
+  )
+  .option('-d, --duration <seconds>', 'Total recording duration in seconds', seconds)
   .option('--segment', 'Enable segment recording')
-  .option('--segment-duration <seconds>', 'Segment duration in seconds', parseInt)
-  .option('--cookies <cookies>', 'Douyin cookies for API mode')
-  .action(async (roomId: string, options: Omit<RecordOptions, 'roomIdOrUrl'>) => {
-    try {
-      initLogger();
-      // roomId parameter can be either numeric ID or URL
-      const roomIdOrUrl = roomId;
-      await recordSingleRoom({ ...options, roomIdOrUrl });
-    } catch (error: unknown) {
-      Logger.error(`\n[Error] ${getErrorMessage(error)}`);
-      process.exit(1);
+  .option(
+    '--segment-duration <seconds>',
+    `Segment duration in seconds (default when enabled: ${DEFAULT_SEGMENT_DURATION}); enables segmentation`,
+    seconds
+  )
+  .addOption(new Option('--cookies <cookies>', 'Douyin Cookie header').conflicts('cookiesFile'))
+  .option('--cookies-file <path>', 'Read the Douyin Cookie header from a file', filePath)
+  .action(
+    async (
+      roomIdOrUrl: string,
+      options: Omit<RecordOptions, 'roomIdOrUrl'> & { cookiesFile?: string },
+      command: Command
+    ) => {
+      const { cookiesFile, ...recordOptions } = options;
+      const cookies = cookiesFile
+        ? (await readFile(cookiesFile, 'utf8')).trim()
+        : (options.cookies ?? process.env.DY_REC_COOKIES?.trim());
+      if (cookies && /[\r\n]/.test(cookies)) {
+        throw new Error('Cookie header must be a single line.');
+      }
+      if (options.mode === 'browser' && command.getOptionValueSource('quality') === 'cli') {
+        Logger.warn('浏览器模式会自动选择画质，--quality 仅用于 API 检测。');
+      }
+      await recordSingleRoom({ ...recordOptions, roomIdOrUrl, cookies });
     }
-  });
+  );
 
-// Watch Command (Monitor Mode)
 program
   .command('watch')
-  .alias('w')
-  .alias('monitor')
-  .description('Watch rooms defined in config (auto-record when live)')
-  .option('-c, --config <path>', 'Configuration file path', DEFAULT_CONFIG_PATH) // Changed -f to -c for consistency
-  .option('-i, --interval <seconds>', 'Check interval in seconds', parseInt)
-  .action(async (options: WatchOptions & { config?: string }) => {
-    try {
-      initLogger();
-      // Compatibility: map config to file if needed or ensure handler uses correct property
-      const handlerOptions = { ...options, file: options.config || DEFAULT_CONFIG_PATH };
-      await watchRooms(handlerOptions);
-    } catch (error: unknown) {
-      Logger.error(`\n[Error] ${getErrorMessage(error)}`);
-      process.exit(1);
-    }
+  .aliases(['w', 'monitor'])
+  .description('Watch rooms defined in config and record when live')
+  .option('-c, --config <path>', 'Configuration file path', filePath, DEFAULT_CONFIG_PATH)
+  .option('-i, --interval <seconds>', 'Check interval in seconds (defaults to config)', seconds)
+  .action(async (options: { config: string; interval?: number }, command: Command) => {
+    await watchRooms({ file: explicitConfig(options, command), interval: options.interval });
   });
 
-// Batch Command (One-off Config Run)
 program
   .command('batch')
   .alias('b')
-  .description('One-time check and record for rooms in config')
-  .option('-c, --config <path>', 'Configuration file path', DEFAULT_CONFIG_PATH)
-  .action(async (options: ConfigOptions & { config?: string }) => {
-    try {
-      initLogger();
-      const handlerOptions = { ...options, file: options.config || DEFAULT_CONFIG_PATH };
-      await recordWithConfig(handlerOptions);
-    } catch (error: unknown) {
-      Logger.error(`\n[Error] ${getErrorMessage(error)}`);
-      process.exit(1);
-    }
+  .description('Check and record configured rooms once, then exit')
+  .option('-c, --config <path>', 'Configuration file path', filePath, DEFAULT_CONFIG_PATH)
+  .action(async (options: { config: string }, command: Command) => {
+    await recordWithConfig({ file: explicitConfig(options, command) });
   });
 
-// Download Command
 program
   .command('download')
-  .alias('d')
-  .alias('get')
+  .aliases(['d', 'get'])
   .description('Download a Douyin video (short video/VOD)')
   .argument('<url>', 'Douyin video URL (short link or full URL)')
-  .option('-o, --output <file>', 'Output filename')
-  .option('--outdir <dir>', 'Output directory', DEFAULT_OUTPUT_DIR)
-  .option('--timeout <seconds>', 'Timeout in seconds', parseInt)
+  .option('-o, --output <file>', 'Output file path (relative paths are under --outdir)', filePath)
+  .option('--outdir <dir>', 'Output directory', filePath, DEFAULT_OUTPUT_DIR)
+  .option(
+    '--timeout <seconds>',
+    'Network timeout per phase in seconds',
+    seconds,
+    DEFAULT_DOWNLOAD_TIMEOUT / 1000
+  )
   .option('--headful', 'Show browser window (for debugging)')
+  .option('--overwrite', 'Replace an existing output file after a successful download')
   .action(async (url: string, options: Omit<DownloadOptions, 'url'>) => {
-    try {
-      initLogger();
-      await downloadVideo({ ...options, url });
-    } catch (error: unknown) {
-      Logger.error(`\n[Error] ${getErrorMessage(error)}`);
-      process.exit(1);
-    }
+    await downloadVideo({ ...options, url });
   });
 
-// Handle unhandled errors
-process.on('unhandledRejection', (error: unknown) => {
-  console.error(chalk.red('\n[Unhandled Error]'), getErrorMessage(error));
-  process.exit(1);
+void program.parseAsync().catch((error: unknown) => {
+  Logger.error(`\n[Error] ${getErrorMessage(error)}`);
+  process.exitCode = 1;
 });
-
-program.parse();

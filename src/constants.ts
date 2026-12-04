@@ -15,6 +15,7 @@ export const DEFAULT_WATCH_INTERVAL = 60; // seconds
 export const DEFAULT_MAX_CONCURRENT_TASKS = 5;
 export const DEFAULT_TIMEOUT = 30000; // milliseconds
 export const DEFAULT_DOWNLOAD_TIMEOUT = 30000; // milliseconds
+export const MAX_TIMER_SECONDS = Math.floor(2_147_483_647 / 1000);
 
 export const DEFAULT_RECONNECT_MAX_RETRIES = 3;
 export const DEFAULT_RECONNECT_RETRY_DELAY = 5000; // milliseconds

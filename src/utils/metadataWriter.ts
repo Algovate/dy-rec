@@ -117,7 +117,8 @@ export async function writeDownloadMetadata(
   videoPath: string,
   metadata: Omit<DownloadMetadata, 'file' | 'type' | 'version'> & {
     file: Partial<DownloadMetadata['file']>;
-  }
+  },
+  overwrite = false
 ): Promise<void> {
   try {
     const filename = path.basename(videoPath);
@@ -148,9 +149,24 @@ export async function writeDownloadMetadata(
     };
 
     const metadataPath = getMetadataPath(videoPath);
-    await fs.writeFile(metadataPath, JSON.stringify(fullMetadata, null, 2), 'utf-8');
+    const temporaryDir = await fs.mkdtemp(path.join(path.dirname(metadataPath), '.dy-rec-meta-'));
+    try {
+      const temporaryPath = path.join(temporaryDir, 'metadata.json');
+      await fs.writeFile(temporaryPath, JSON.stringify(fullMetadata, null, 2), 'utf-8');
+      if (overwrite) {
+        await fs.rename(temporaryPath, metadataPath);
+      } else {
+        await fs.link(temporaryPath, metadataPath);
+      }
+    } finally {
+      await fs.rm(temporaryDir, { recursive: true, force: true });
+    }
     Logger.verbose(`[Metadata] Written download metadata to ${metadataPath}`);
   } catch (error: any) {
+    if (error.code === 'EEXIST') {
+      Logger.warn(`[Metadata] 保留已有文件: ${getMetadataPath(videoPath)}`);
+      return;
+    }
     Logger.error(`[Metadata] Failed to write download metadata: ${error.message}`);
     // Don't throw - metadata is optional
   }

@@ -1,7 +1,8 @@
 import ffmpeg from 'fluent-ffmpeg';
 import * as path from 'path';
+import { DEFAULT_SEGMENT_DURATION } from '../constants.js';
 import { BaseRecorder, BaseRecorderOptions } from './baseRecorder.js';
-import { getStreamInputOptions } from './recorderCommon.js';
+import { getStreamInputOptions, setupFfmpegHandlers } from './recorderCommon.js';
 
 export interface SegmentRecorderOptions extends BaseRecorderOptions {
   segmentDuration?: number;
@@ -19,7 +20,7 @@ export interface SegmentProgressInfo {
 export interface SegmentRecordingOptions {
   segmentDuration?: number;
   segmentFormat?: string;
-
+  duration?: number | null;
   cookies?: string;
 }
 
@@ -42,7 +43,7 @@ export class SegmentRecorder extends BaseRecorder {
 
   constructor(options: SegmentRecorderOptions = {}) {
     super(options);
-    this.segmentDuration = options.segmentDuration || 3600; // 默认 1 小时
+    this.segmentDuration = options.segmentDuration ?? DEFAULT_SEGMENT_DURATION;
     this.segmentFormat = options.segmentFormat || 'mp4';
     this.onProgress = options.onProgress || undefined;
   }
@@ -61,8 +62,28 @@ export class SegmentRecorder extends BaseRecorder {
   ): Promise<void> {
     const { segmentDuration = this.segmentDuration, segmentFormat = this.segmentFormat } = options;
 
-    // 生成分段文件名模板
-    const segmentPattern = path.join(this.outputDir, `${baseFilename}_%03d.${segmentFormat}`);
+    const extension = segmentFormat === 'fmp4' ? 'mp4' : segmentFormat;
+    const muxer = segmentFormat === 'ts' ? 'mpegts' : extension;
+    const segmentPattern = path.join(this.outputDir, `${baseFilename}_%03d.${extension}`);
+    const outputOptions = [
+      '-f',
+      'segment',
+      '-segment_time',
+      segmentDuration.toString(),
+      '-segment_format',
+      muxer,
+      '-reset_timestamps',
+      '1',
+    ];
+
+    if (segmentFormat === 'fmp4') {
+      outputOptions.push(
+        '-segment_format_options',
+        'movflags=+frag_keyframe+empty_moov+default_base_moof'
+      );
+    } else if (segmentFormat === 'mp4') {
+      outputOptions.push('-segment_format_options', 'movflags=+faststart');
+    }
 
     return new Promise((resolve, reject) => {
       this.isRecording = true;
@@ -73,70 +94,55 @@ export class SegmentRecorder extends BaseRecorder {
       console.log(`[Segment Recorder] Segment duration: ${segmentDuration} seconds`);
       console.log(`[Segment Recorder] Output pattern: ${segmentPattern}`);
 
-      // 创建 ffmpeg 命令
-      let command = ffmpeg(streamUrl)
+      const command = ffmpeg(streamUrl)
         .inputOptions(getStreamInputOptions(options.cookies))
-        .outputOptions([
-          '-f',
-          'segment',
-          '-segment_time',
-          segmentDuration.toString(),
-          '-segment_format',
-          segmentFormat,
-          '-reset_timestamps',
-          '1',
-          '-movflags',
-          '+frag_keyframe+empty_moov', // 优化分段
-        ])
-        .on('start', (commandLine: string) => {
-          console.log('[Segment Recorder] FFmpeg command:', commandLine);
-        })
-        .on(
-          'progress',
-          (progress: { timemark: string; currentFps?: number; currentKbps?: number }) => {
-            if (this.onProgress) {
-              this.onProgress({
-                duration: progress.timemark,
-                currentFps: progress.currentFps,
-                currentKbps: progress.currentKbps,
-                segmentCount: this.segmentCount,
-              });
+        .outputOptions(outputOptions)
+        .videoCodec('copy')
+        .audioCodec('aac')
+        .audioBitrate('128k');
+
+      setupFfmpegHandlers(
+        command,
+        {
+          onProgress: (progress) => {
+            this.onProgress?.({
+              duration: progress.duration,
+              currentFps: progress.currentFps,
+              currentKbps: progress.currentKbps,
+              segmentCount: this.segmentCount,
+            });
+          },
+          onEnd: () => {
+            this.isRecording = false;
+            console.log(
+              `[Segment Recorder] Recording completed, total segments: ${this.segmentCount}`
+            );
+            resolve();
+          },
+          onError: (err, stderr) => {
+            if (!this.isRecording) {
+              resolve();
+              return;
             }
-          }
-        )
-        .on('end', () => {
-          this.isRecording = false;
-          console.log(
-            `[Segment Recorder] Recording completed, total segments: ${this.segmentCount}`
-          );
-          resolve();
-        })
-        .on('error', (err: Error, _stdout: string, stderr: string) => {
-          this.isRecording = false;
-          console.error('[Segment Recorder] Error:', err.message);
-          if (stderr) {
-            console.error('[Segment Recorder] FFmpeg stderr:', stderr);
-          }
-          reject(err);
-        });
+            this.isRecording = false;
+            console.error('[Segment Recorder] Error:', err.message);
+            if (stderr) {
+              console.error('[Segment Recorder] FFmpeg stderr:', stderr);
+            }
+            reject(err);
+          },
+        },
+        options
+      );
 
-      // 配置输出选项
-      command = command.videoCodec('copy').audioCodec('aac').audioBitrate('128k');
-
-      // 监听分段创建（通过 stderr 输出检测）
       command.on('stderr', (stderrLine: string) => {
-        // 检测新分段创建
-        if (stderrLine.includes('Opening') || stderrLine.includes('segment')) {
+        if (/^\[segment [^\]]+\] Opening .+ for writing/.test(stderrLine)) {
           this.segmentCount++;
           console.log(`[Segment Recorder] Created segment ${this.segmentCount}`);
         }
       });
 
-      // 开始录制
-      command.output(segmentPattern).run();
-
-      // 保存 ffmpeg 进程引用
-      this.ffmpegProcess = command;
+      this.runFfmpeg(command, segmentPattern);
     });
   }
 

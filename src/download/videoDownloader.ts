@@ -3,14 +3,11 @@ import axios from 'axios';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { setTimeout as delay } from 'node:timers/promises';
 import { ensureDir } from '../utils/index.js';
 import { DEFAULT_BROWSER_USER_AGENT, DEFAULT_DOWNLOAD_TIMEOUT } from '../constants.js';
 import { Logger } from '../utils/logger.js';
 import { DOUYIN_REFERER, muxMedia, resolveMediaSources, type MediaSources } from './douyinMedia.js';
-
-// 匹配抖音视频 CDN 地址
-const MEDIA_HOST_PATTERN = /^https?:\/\/v\d+-web[a-z]*\.douyinvod\.com\//;
+import { loadVideoDetails } from './douyinVideoDetails.js';
 
 interface CapturedVideo extends MediaSources {
   videoId: string;
@@ -22,6 +19,7 @@ export interface VideoDownloaderOptions {
   headless?: boolean;
   timeout?: number;
   userAgent?: string;
+  overwrite?: boolean;
 }
 
 export interface VideoMetadata {
@@ -51,6 +49,10 @@ export interface DownloadResult {
   error?: string;
 }
 
+function outputExistsError(outputPath: string, cause?: unknown): Error {
+  return new Error(`输出文件已存在: ${outputPath}。如需覆盖，请使用 --overwrite`, { cause });
+}
+
 /**
  * 抖音短视频下载器
  * 使用 Puppeteer 浏览器捕获视频真实 URL，然后下载
@@ -60,30 +62,33 @@ export class VideoDownloader {
   private headless: boolean;
   private timeout: number;
   private userAgent: string;
+  private overwrite: boolean;
 
   constructor(options: VideoDownloaderOptions = {}) {
     this.headless = options.headless !== undefined ? options.headless : true;
     this.timeout = options.timeout || DEFAULT_DOWNLOAD_TIMEOUT;
     this.userAgent = options.userAgent || DEFAULT_BROWSER_USER_AGENT;
+    this.overwrite = options.overwrite ?? false;
   }
 
   /**
    * 下载视频
    * @param url 抖音视频链接（短链或完整链接）
-   * @param outputPath 输出文件路径
+   * @param destination 输出文件路径，或保存 <videoId>.mp4 的目录
    */
-  async download(url: string, outputPath: string): Promise<DownloadResult> {
+  async download(
+    url: string,
+    destination: string | { outputDir: string }
+  ): Promise<DownloadResult> {
     let videoId = 'unknown';
     const sourceUrl = url;
+    let outputPath = typeof destination === 'string' ? destination : '';
     let finalUrl = '';
     let videoUrl = '';
     let metadata: VideoMetadata | undefined;
 
     try {
-      // 确保输出目录存在
-      const outputDir = path.dirname(outputPath);
-      await ensureDir(outputDir);
-
+      if (typeof destination === 'string') await this.checkOutputPath(outputPath);
       Logger.verbose('[VideoDownloader] 正在捕获视频 URL...');
 
       // 捕获视频 URL 和元数据
@@ -92,6 +97,11 @@ export class VideoDownloader {
       finalUrl = captureResult.finalUrl;
       videoUrl = captureResult.videoUrl;
       metadata = captureResult.metadata;
+      if (typeof destination !== 'string') {
+        outputPath = path.join(destination.outputDir, `${videoId}.mp4`);
+        await this.checkOutputPath(outputPath);
+      }
+      await ensureDir(path.dirname(outputPath));
 
       Logger.verbose(`[VideoDownloader] 视频 ID: ${videoId}`);
       Logger.verbose(`[VideoDownloader] 页面 URL: ${finalUrl}`);
@@ -140,72 +150,25 @@ export class VideoDownloader {
    */
   private async captureVideoUrl(pageUrl: string): Promise<CapturedVideo> {
     const page = await this.launchBrowser();
-    const candidates = new Set<string>();
-
-    // 监听网络请求，捕获视频 URL
-    page.on('request', (request) => {
-      const url = request.url();
-      if (MEDIA_HOST_PATTERN.test(url)) {
-        candidates.add(url);
-      }
-    });
-
-    // 导航到页面
-    try {
-      await page.goto(pageUrl, {
-        waitUntil: 'domcontentloaded',
-        timeout: this.timeout,
-      });
-    } catch (error: any) {
-      if (!error.message.includes('net::ERR_ABORTED')) {
-        throw error;
-      }
-      // 某些情况下会触发 ERR_ABORTED，但视频 URL 可能已经捕获
-    }
-
-    // 等待网络稳定
-    try {
-      await page.waitForNetworkIdle({ timeout: this.timeout });
-    } catch {
-      // 超时不影响，继续处理
-    }
-
-    // 等待页面完全加载以提取元数据
-    await delay(2000);
-
-    // 获取最终 URL（短链会重定向）
-    const finalUrl = page.url();
-
-    // 如果还没捕获到，等待一下
-    const deadline = Date.now() + this.timeout;
-    while (!candidates.size && Date.now() < deadline) {
-      await delay(500);
-    }
-
-    if (!candidates.size) {
-      throw new Error(`未能捕获视频 URL，请检查链接是否有效: ${finalUrl}`);
-    }
-
-    const playback = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('video'))
-        .filter((video) => Number.isFinite(video.duration) && video.duration > 0)
-        .map((video) => ({
-          duration: video.duration,
-          hasAudio:
-            ((video as HTMLVideoElement & { webkitAudioDecodedByteCount?: number })
-              .webkitAudioDecodedByteCount ?? 0) > 0,
-        }))
-        .sort((first, second) => second.duration - first.duration)
-        .at(0)
-    );
-
-    const media = await resolveMediaSources(candidates, playback, this.userAgent);
+    const details = await loadVideoDetails(page, pageUrl, this.timeout);
+    const media = await resolveMediaSources(details, this.userAgent, this.timeout);
     return {
       ...media,
-      videoId: this.extractVideoId(media.videoUrl, finalUrl),
-      finalUrl,
+      videoId: details.videoId,
+      finalUrl: page.url(),
       metadata: await this.extractVideoMetadata(page),
     };
+  }
+
+  private async checkOutputPath(outputPath: string): Promise<void> {
+    if (this.overwrite) return;
+    try {
+      await fs.promises.lstat(outputPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    throw outputExistsError(outputPath);
   }
 
   private async saveVideo(video: MediaSources, outputPath: string): Promise<number> {
@@ -224,7 +187,18 @@ export class VideoDownloader {
       }
 
       const { size } = await fs.promises.stat(completedPath);
-      await fs.promises.rename(completedPath, outputPath);
+      if (this.overwrite) {
+        await fs.promises.rename(completedPath, outputPath);
+      } else {
+        try {
+          await fs.promises.link(completedPath, outputPath);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+            throw outputExistsError(outputPath, error);
+          }
+          throw error;
+        }
+      }
       return size;
     } finally {
       await fs.promises.rm(temporaryDir, { recursive: true, force: true });
@@ -366,25 +340,6 @@ export class VideoDownloader {
   }
 
   /**
-   * 从 URL 中提取视频 ID
-   */
-  private extractVideoId(mediaUrl: string, pageUrl: string): string {
-    // 尝试从媒体 URL 中提取
-    const vidMatch = mediaUrl.match(/__vid=(\d+)/);
-    if (vidMatch) {
-      return vidMatch[1];
-    }
-
-    // 尝试从页面 URL 中提取
-    const pageMatch = pageUrl.match(/\/video\/(\d+)/);
-    if (pageMatch) {
-      return pageMatch[1];
-    }
-
-    return 'douyin_video';
-  }
-
-  /**
    * 下载文件
    */
   private async downloadFile(url: string, outputPath: string): Promise<void> {
@@ -392,7 +347,7 @@ export class VideoDownloader {
       method: 'GET',
       url,
       responseType: 'stream',
-      timeout: 60000,
+      timeout: this.timeout,
       headers: {
         'User-Agent': this.userAgent,
         Referer: DOUYIN_REFERER,

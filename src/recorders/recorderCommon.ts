@@ -10,7 +10,6 @@ export interface FfmpegProgress {
 }
 
 export interface RecorderCallbacks {
-  onStart?: (commandLine: string) => void;
   onProgress?: (progress: ProgressInfo) => void;
   onEnd?: () => void;
   onError?: (err: Error, stderr: string) => void;
@@ -34,12 +33,7 @@ export function getStreamInputOptions(cookies?: string): string[] {
     options.push('-headers', `Cookie: ${cookies}\r\n`);
   }
 
-  options.push(
-    '-rw_timeout',
-    FFMPEG_RW_TIMEOUT.toString(),
-    '-timeout',
-    FFMPEG_TIMEOUT.toString()
-  );
+  options.push('-rw_timeout', FFMPEG_RW_TIMEOUT.toString(), '-timeout', FFMPEG_TIMEOUT.toString());
 
   return options;
 }
@@ -55,12 +49,11 @@ export function getHlsInputOptions(cookies?: string): string[] {
     options.push('-headers', `Cookie: ${cookies}\r\n`);
   }
 
+  // HLS playlists and segments normally reach EOF as the demuxer advances.
   options.push(
     '-protocol_whitelist',
     'file,http,https,tcp,tls,crypto',
     '-reconnect',
-    '1',
-    '-reconnect_at_eof',
     '1',
     '-reconnect_streamed',
     '1',
@@ -142,8 +135,8 @@ export function setupFfmpegHandlers(
   callbacks: RecorderCallbacks,
   options: RecordingOptions
 ): FfmpegCommand {
-  if (callbacks.onStart) {
-    command.on('start', callbacks.onStart);
+  if (options.duration && options.duration > 0) {
+    command.outputOptions(['-t', options.duration.toString()]);
   }
 
   if (callbacks.onProgress) {
@@ -155,14 +148,6 @@ export function setupFfmpegHandlers(
           currentFps: progress.currentFps,
           currentKbps: progress.currentKbps,
         });
-      }
-
-      // Check duration limit
-      if (options.duration && progress.timemark) {
-        const elapsed = parseTimemark(progress.timemark);
-        if (elapsed >= options.duration) {
-          command.kill('SIGINT');
-        }
       }
     });
   }
@@ -178,7 +163,9 @@ export function setupFfmpegHandlers(
   if (callbacks.onError) {
     command.on('error', (err: Error, _stdout: string, stderr: string) => {
       if (callbacks.onError) {
-        callbacks.onError(err, stderr);
+        const message = redactFfmpegCookies(err.message, options.cookies);
+        const error = message === err.message ? err : new Error(message);
+        callbacks.onError(error, redactFfmpegCookies(stderr || '', options.cookies));
       }
     });
   }
@@ -186,16 +173,7 @@ export function setupFfmpegHandlers(
   return command;
 }
 
-/**
- * Parse timemark string to seconds
- */
-export function parseTimemark(timemark: string): number {
-  const parts = timemark.split(':');
-  if (parts.length === 3) {
-    const hours = parseFloat(parts[0]);
-    const minutes = parseFloat(parts[1]);
-    const seconds = parseFloat(parts[2]);
-    return hours * 3600 + minutes * 60 + seconds;
-  }
-  return 0;
+function redactFfmpegCookies(text: string, cookies?: string): string {
+  const redacted = text.replace(/\bCookie:[ \t]*[^\r\n]*/gi, 'Cookie: [redacted]');
+  return cookies ? redacted.replaceAll(cookies, '[redacted]') : redacted;
 }

@@ -1,6 +1,7 @@
 import { DouyinApi, DouyinApiOptions, RoomInfo } from '../api/douyinApi.js';
 import chalk from 'chalk';
 import { ROOM_STATUS_LIVE, DEFAULT_WATCH_INTERVAL } from '../constants.js';
+import { getErrorMessage } from '../utils/errors.js';
 
 export interface RoomWatcherOptions {
   cookies?: string;
@@ -40,9 +41,10 @@ export class RoomWatcher {
   private autoStart: boolean;
   private onLiveStart?: (roomId: string, roomInfo: RoomInfo) => Promise<void> | void;
   private onLiveEnd?: (roomId: string, recordingInfo: RecordingInfo) => Promise<void> | void;
-  private isWatching: boolean = false;
-  private watchInterval: NodeJS.Timeout | null = null;
-  private recordingRooms: Map<string, RecordingInfo> = new Map();
+  private controller?: AbortController;
+  private activePoll?: Promise<void>;
+  private watchTimeout?: NodeJS.Timeout;
+  private liveRooms = new Map<string, RecordingInfo>();
 
   constructor(options: RoomWatcherOptions = {}) {
     const apiOptions: DouyinApiOptions = {
@@ -50,24 +52,29 @@ export class RoomWatcher {
       proxy: options.proxy,
     };
     this.apiClient = new DouyinApi(apiOptions);
-    this.interval = options.interval || DEFAULT_WATCH_INTERVAL * 1000; // Convert seconds to milliseconds
+    this.interval = options.interval ?? DEFAULT_WATCH_INTERVAL * 1000;
+    if (
+      !Number.isSafeInteger(this.interval) ||
+      this.interval <= 0 ||
+      this.interval > 2_147_483_647
+    ) {
+      throw new Error('Watch interval must be a positive integer within the Node.js timer range');
+    }
     this.autoStart = options.autoStart !== false;
     this.onLiveStart = options.onLiveStart;
     this.onLiveEnd = options.onLiveEnd;
   }
 
-  /**
-   * 开始监控
-   * @param roomIds - 房间 ID 或房间 ID 数组
-   */
   async watch(roomIds: string | string[]): Promise<void> {
-    if (this.isWatching) {
+    if (this.controller) {
       console.log(chalk.yellow('[Room Watcher] 已经在监控中'));
       return;
     }
 
-    const rooms = Array.isArray(roomIds) ? roomIds : [roomIds];
-    this.isWatching = true;
+    const rooms = typeof roomIds === 'string' ? [roomIds] : [...roomIds];
+    const controller = new AbortController();
+    this.controller = controller;
+    const { signal } = controller;
 
     console.log(
       chalk.blue(
@@ -75,111 +82,93 @@ export class RoomWatcher {
       )
     );
 
-    // 立即检查一次
-    await this.checkRooms(rooms);
-
-    // 定时检查
-    this.watchInterval = setInterval(() => {
-      if (!this.isWatching) {
-        if (this.watchInterval) {
-          clearInterval(this.watchInterval);
+    const poll = (): Promise<void> => {
+      this.activePoll = this.checkRooms(rooms, signal).then(() => {
+        if (!signal.aborted) {
+          this.watchTimeout = setTimeout(() => {
+            void poll();
+          }, this.interval);
         }
-        return;
-      }
-      void this.checkRooms(rooms);
-    }, this.interval);
+      });
+      return this.activePoll;
+    };
+
+    // A restarted watcher waits for the previous run's in-flight request to settle.
+    await this.activePoll;
+    if (!signal.aborted) {
+      await poll();
+    }
   }
 
-  /**
-   * 检查房间状态
-   */
-  private async checkRooms(roomIds: string[]): Promise<void> {
+  private async checkRooms(roomIds: string[], signal: AbortSignal): Promise<void> {
     for (const roomId of roomIds) {
+      if (signal.aborted) return;
       try {
-        await this.checkRoom(roomId);
-      } catch (error: any) {
-        console.error(chalk.red(`[Room Watcher] 检查房间 ${roomId} 失败: ${error.message}`));
+        const roomInfo = await this.apiClient.getRoomInfo(roomId);
+        if (signal.aborted) return;
+        await this.updateRoom(roomId, roomInfo);
+      } catch (error: unknown) {
+        if (!signal.aborted) {
+          console.error(
+            chalk.red(`[Room Watcher] 检查房间 ${roomId} 失败: ${getErrorMessage(error)}`)
+          );
+        }
       }
     }
   }
 
-  /**
-   * 检查单个房间
-   */
-  private async checkRoom(roomId: string): Promise<void> {
-    try {
-      const roomInfo = await this.apiClient.getRoomInfo(roomId);
-      const isLive = roomInfo.status === ROOM_STATUS_LIVE;
-      const isRecording = this.recordingRooms.has(roomId);
-
-      if (isLive && !isRecording && this.autoStart) {
-        // 开播了，开始录制
-        console.log(chalk.green(`[Room Watcher] 房间 ${roomId} 开播了`));
-        const recordingInfo: RecordingInfo = {
-          startTime: Date.now(),
-          anchorName: roomInfo.anchorName,
-          title: roomInfo.title,
-        };
-        this.recordingRooms.set(roomId, recordingInfo);
-
-        if (this.onLiveStart) {
-          await this.onLiveStart(roomId, roomInfo);
-        }
-      } else if (!isLive && isRecording) {
-        // 下播了，停止录制
-        console.log(chalk.yellow(`[Room Watcher] 房间 ${roomId} 下播了`));
-        const recordingInfo = this.recordingRooms.get(roomId);
-        if (recordingInfo) {
-          this.recordingRooms.delete(roomId);
-
-          if (this.onLiveEnd) {
-            await this.onLiveEnd(roomId, recordingInfo);
-          }
-        }
+  private async updateRoom(roomId: string, roomInfo: RoomInfo): Promise<void> {
+    const current = this.liveRooms.get(roomId);
+    if (roomInfo.status === ROOM_STATUS_LIVE && !current) {
+      console.log(chalk.green(`[Room Watcher] 房间 ${roomId} 开播了`));
+      this.liveRooms.set(roomId, {
+        startTime: Date.now(),
+        anchorName: roomInfo.anchorName,
+        title: roomInfo.title,
+      });
+      if (this.autoStart) {
+        await this.onLiveStart?.(roomId, roomInfo);
       }
-    } catch (error: any) {
-      // 如果检查失败，可能是网络问题或房间不存在
-      // 不抛出错误，继续监控其他房间
-      console.error(chalk.red(`[Room Watcher] 检查房间 ${roomId} 时出错: ${error.message}`));
+    } else if (roomInfo.status !== ROOM_STATUS_LIVE && current) {
+      console.log(chalk.yellow(`[Room Watcher] 房间 ${roomId} 下播了`));
+      this.liveRooms.delete(roomId);
+      if (this.autoStart) {
+        const duration = Math.floor((Date.now() - current.startTime) / 1000);
+        await this.onLiveEnd?.(roomId, { ...current, duration });
+      }
     }
   }
 
-  /**
-   * 停止监控
-   */
   stop(): void {
-    if (!this.isWatching) {
-      return;
-    }
+    if (!this.controller) return;
 
-    this.isWatching = false;
-    if (this.watchInterval) {
-      clearInterval(this.watchInterval);
-      this.watchInterval = null;
-    }
-
+    this.controller.abort();
+    this.controller = undefined;
+    clearTimeout(this.watchTimeout);
+    this.watchTimeout = undefined;
+    this.liveRooms.clear();
     console.log(chalk.blue('[Room Watcher] 停止监控'));
   }
 
-  /**
-   * 获取监控状态
-   */
+  async waitForPoll(): Promise<void> {
+    await this.activePoll;
+  }
+
   getStatus(): WatcherStatus {
     return {
-      isWatching: this.isWatching,
+      isWatching: this.controller !== undefined,
       interval: this.interval,
-      recordingRooms: Array.from(this.recordingRooms.entries()).map(([roomId, info]) => ({
-        roomId,
-        ...info,
-        duration: Math.floor((Date.now() - info.startTime) / 1000),
-      })),
+      recordingRooms: this.autoStart
+        ? Array.from(this.liveRooms, ([roomId, info]) => ({
+            roomId,
+            ...info,
+            duration: Math.floor((Date.now() - info.startTime) / 1000),
+          }))
+        : [],
     };
   }
 
-  /**
-   * 检查房间是否在录制
-   */
   isRecording(roomId: string): boolean {
-    return this.recordingRooms.has(roomId);
+    return this.autoStart && this.liveRooms.has(roomId);
   }
 }

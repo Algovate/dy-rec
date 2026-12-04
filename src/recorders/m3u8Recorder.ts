@@ -56,9 +56,6 @@ export class M3u8Recorder extends BaseRecorder {
       command = setupFfmpegHandlers(
         command,
         {
-          onStart: (commandLine: string) => {
-            Logger.verbose('[M3U8 Recorder] FFmpeg command:', commandLine);
-          },
           onProgress: (progress: ProgressInfo) => {
             this.duration = progress.duration;
             if (this.onProgress) {
@@ -71,6 +68,10 @@ export class M3u8Recorder extends BaseRecorder {
             resolve(outputPath);
           },
           onError: (err: Error, stderr: string) => {
+            if (!this.isRecording) {
+              resolve(outputPath);
+              return;
+            }
             this.isRecording = false;
             Logger.error('[M3U8 Recorder] Error:', err.message);
             if (stderr) {
@@ -91,8 +92,7 @@ export class M3u8Recorder extends BaseRecorder {
       }
 
       command = configureOutputFormat(command, outputFilename, format, options);
-      command.output(outputPath).run();
-      this.ffmpegProcess = command;
+      this.runFfmpeg(command, outputPath);
     });
   }
 }

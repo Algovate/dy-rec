@@ -55,7 +55,7 @@ node dist/cli.js 379595210124
 # 指定输出目录
 node dist/cli.js record 379595210124 -o ./videos
 
-# 指定画质
+# 指定 API 检测画质
 node dist/cli.js record 379595210124 -q hd
 
 # 使用 TS 格式（边录边播，中断安全）
@@ -66,7 +66,7 @@ node dist/cli.js record 379595210124 --format ts
 
 ```bash
 # 每 30 分钟自动分段（适合长时间录制）
-node dist/cli.js record 379595210124 --segment --segment-duration 1800
+node dist/cli.js record 379595210124 --segment-duration 1800
 ```
 
 ### 短视频下载
@@ -80,6 +80,8 @@ node dist/cli.js download 'https://v.douyin.com/xxxxxx/'
 # 指定输出文件名
 node dist/cli.js download 'https://v.douyin.com/xxxxxx/' -o my_video.mp4
 ```
+
+下载默认保留已有文件。需要重新下载并替换时，加上 `--overwrite`。
 
 ### 配置文件批量处理
 

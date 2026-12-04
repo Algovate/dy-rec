@@ -11,9 +11,12 @@ export type DetectionMode = 'api' | 'browser' | 'hybrid';
 export interface StreamDetectorOptions {
   mode?: DetectionMode;
   quality?: VideoQuality;
+  headless?: boolean;
   cookies?: string;
   proxy?: any;
 }
+
+export class RoomOfflineError extends StreamDetectionError {}
 
 export interface DetectedStreamInfo {
   mode: DetectionMode;
@@ -34,12 +37,14 @@ export interface DetectedStreamInfo {
 export class StreamDetector {
   private mode: DetectionMode;
   private quality: VideoQuality;
+  private headless: boolean;
   private apiClient: DouyinApi;
   private browserController: BrowserController | null = null;
 
   constructor(options: StreamDetectorOptions = {}) {
     this.mode = options.mode || 'hybrid'; // 'api' | 'browser' | 'hybrid'
     this.quality = options.quality || 'origin';
+    this.headless = options.headless ?? true;
     const apiOptions: DouyinApiOptions = {
       cookies: options.cookies,
       proxy: options.proxy,
@@ -70,6 +75,7 @@ export class StreamDetector {
         Logger.verbose(chalk.green(`[Stream Detector] API 模式成功: ${result.recordUrl}`));
         return result;
       } catch (error: any) {
+        if (error instanceof RoomOfflineError) throw error;
         Logger.error(
           chalk.red(
             `[Stream Detector] API 模式失败: ${error.message}\n提示: 建议使用 'hybrid' 模式（默认），会自动回退到浏览器模式。`
@@ -86,6 +92,7 @@ export class StreamDetector {
       Logger.verbose(chalk.green(`[Stream Detector] API 模式成功: ${result.recordUrl}`));
       return result;
     } catch (error: any) {
+      if (error instanceof RoomOfflineError) throw error;
       const errorMessage = error instanceof Error ? error.message : String(error);
       Logger.verbose(chalk.yellow(`[Stream Detector] API 模式失败: ${errorMessage}`));
       Logger.verbose(chalk.blue('[Stream Detector] 回退到浏览器模式...'));
@@ -115,9 +122,7 @@ export class StreamDetector {
       const streamInfo = await this.apiClient.getStreamUrl(roomIdOrUrl, this.quality);
 
       if (!streamInfo.isLive) {
-        const message = streamInfo.message || '直播间未开播';
-        Logger.error(chalk.red(`[API Mode] ${message}`));
-        throw new Error(message);
+        throw new RoomOfflineError(streamInfo.message || '直播间未开播');
       }
 
       if (!streamInfo.recordUrl) {
@@ -159,6 +164,7 @@ export class StreamDetector {
         availableQualities: streamInfo.availableQualities,
       };
     } catch (error: unknown) {
+      if (error instanceof RoomOfflineError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       Logger.verbose(chalk.red(`[API Mode] 检测失败: ${message}`));
       if (error instanceof Error && error.stack) {
@@ -178,7 +184,7 @@ export class StreamDetector {
 
       // 启动浏览器
       this.browserController = new BrowserController({
-        headless: true,
+        headless: this.headless,
         onStreamDetected: (type: string, url: string) => {
           Logger.verbose(
             chalk.gray(`[Browser Mode] 检测到流 (${type}): ${url.substring(0, 100)}...`)
@@ -262,7 +268,7 @@ export class StreamDetector {
     } finally {
       if (this.browserController) {
         Logger.verbose(chalk.gray('[Browser Mode] 关闭浏览器...'));
-        await this.browserController.close();
+        await this.cleanup();
       }
     }
   }

@@ -57,9 +57,6 @@ export class FlvRecorder extends BaseRecorder {
       command = setupFfmpegHandlers(
         command,
         {
-          onStart: (commandLine: string) => {
-            Logger.verbose('[FLV Recorder] FFmpeg command:', commandLine);
-          },
           onProgress: (progress: ProgressInfo) => {
             this.duration = progress.duration;
             if (this.onProgress) {
@@ -72,6 +69,10 @@ export class FlvRecorder extends BaseRecorder {
             resolve(outputPath);
           },
           onError: (err: Error, stderr: string) => {
+            if (!this.isRecording) {
+              resolve(outputPath);
+              return;
+            }
             this.isRecording = false;
             Logger.error('[FLV Recorder] Error:', err.message);
             if (stderr) {
@@ -92,8 +93,7 @@ export class FlvRecorder extends BaseRecorder {
       }
 
       command = configureOutputFormat(command, outputFilename, format, options);
-      command.output(outputPath).run();
-      this.ffmpegProcess = command;
+      this.runFfmpeg(command, outputPath);
     });
   }
 }

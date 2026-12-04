@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_CONFIG_PATH,
   DEFAULT_DETECTION_MODE,
@@ -15,10 +14,7 @@ import {
   VALID_QUALITIES,
 } from '../constants.js';
 
-import { ConfigurationError } from '../utils/errors.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import { ConfigurationError, getErrorMessage } from '../utils/errors.js';
 
 export type DetectionMode = 'api' | 'browser' | 'hybrid';
 export type VideoQuality = 'origin' | 'uhd' | 'hd' | 'sd' | 'ld';
@@ -64,17 +60,14 @@ export interface RoomConfig {
  */
 export class ConfigManager {
   private configPath: string;
+  private createIfMissing: boolean;
   private config: AppConfig | null = null;
   private watchers: NodeJS.Timeout[] = [];
   private lastMtime?: number;
 
   constructor(configPath?: string | null) {
-    // 默认配置文件路径
-    if (!configPath) {
-      const projectRoot = path.resolve(__dirname, '../..');
-      configPath = path.join(projectRoot, DEFAULT_CONFIG_PATH);
-    }
-    this.configPath = configPath;
+    this.createIfMissing = configPath == null;
+    this.configPath = path.resolve(configPath ?? DEFAULT_CONFIG_PATH);
   }
 
   /**
@@ -82,17 +75,24 @@ export class ConfigManager {
    */
   async loadConfig(): Promise<AppConfig> {
     try {
-      const content = await fs.readFile(this.configPath, 'utf-8');
-      this.config = JSON.parse(content) as AppConfig;
-      this.validateConfig(this.config);
-      return this.config;
-    } catch (error: any) {
-      if (error.code === 'ENOENT') {
-        // 配置文件不存在，创建默认配置
-        await this.createDefaultConfig();
-        return await this.loadConfig();
-      }
-      throw new ConfigurationError(`加载配置文件失败: ${error.message}`, error);
+      const content = await fs
+        .readFile(this.configPath, 'utf-8')
+        .catch(async (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT' || !this.createIfMissing) {
+            throw error;
+          }
+          await this.createDefaultConfig();
+          return fs.readFile(this.configPath, 'utf-8');
+        });
+      const config: unknown = JSON.parse(content);
+      this.validateConfig(config);
+      this.config = config;
+      return config;
+    } catch (error: unknown) {
+      throw new ConfigurationError(
+        `Failed to load configuration ${this.configPath}: ${getErrorMessage(error)}`,
+        error
+      );
     }
   }
 
@@ -135,18 +135,37 @@ export class ConfigManager {
     await fs.mkdir(configDir, { recursive: true });
 
     // 写入默认配置
-    await fs.writeFile(this.configPath, JSON.stringify(defaultConfig, null, 2), 'utf-8');
+    await fs
+      .writeFile(this.configPath, JSON.stringify(defaultConfig, null, 2), {
+        encoding: 'utf-8',
+        flag: 'wx',
+      })
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EEXIST') {
+          throw error;
+        }
+      });
   }
 
   /**
    * 验证配置格式
    */
   private validateConfig(config: any): asserts config is AppConfig {
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      throw new Error('Configuration must be an object');
+    }
     const required = ['mode', 'output', 'recording', 'rooms'];
     for (const key of required) {
       if (!(key in config)) {
         throw new Error(`配置文件缺少必需字段: ${key}`);
       }
+    }
+
+    if (
+      !Array.isArray(config.rooms) ||
+      config.rooms.some((room: unknown) => !room || typeof room !== 'object' || Array.isArray(room))
+    ) {
+      throw new Error('Configuration rooms must be an array of room objects');
     }
 
     // 验证 mode

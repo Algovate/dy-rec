@@ -14,6 +14,8 @@ npm run dev 379595210124
 
 **注意**: 使用 `npm start` 时需要用 `--` 分隔参数：`npm start -- 379595210124`
 
+用 `dy-rec --help` 查看命令列表，用 `dy-rec help <command>` 查看具体选项。全局选项 `-v, --verbose` 开启详细日志，`-V, --version` 显示软件包版本。
+
 ## 命令选项
 
 ### `record` - 单房间录制
@@ -31,26 +33,31 @@ node dist/cli.js <roomId> [options]
 
 | 选项 | 说明 | 默认值 |
 |------|------|--------|
-| `-o, --output <dir>` | 输出目录 | `./downloads` |
+| `-o, --output <dir>` | 输出目录 | `./output/recordings` |
 | `-m, --mode <mode>` | 检测模式: `api`, `browser`, `hybrid` | `hybrid` |
-| `-q, --quality <quality>` | 画质: `origin`, `uhd`, `hd`, `sd`, `ld` | `origin` |
+| `-q, --quality <quality>` | API 检测画质，可选 `origin`、`uhd`、`hd`、`sd`、`ld` | `origin` |
 | `--format <format>` | 输出格式: `mp4`, `ts`, `fmp4` | `fmp4` |
-| `-d, --duration <seconds>` | 录制时长（秒），不指定则持续录制 | - |
+| `-d, --duration <seconds>` | 总录制时长（秒），包括分段录制 | 录到直播结束或手动停止 |
 | `--segment` | 启用分段录制 | - |
-| `--segment-duration <sec>` | 分段时长（秒） | - |
-| `--cookies <cookies>` | API 模式需要的 Cookie | - |
+| `--segment-duration <seconds>` | 分段时长（秒），指定后自动启用分段 | 启用分段时为 3600 |
+| `--cookies <cookies>` | 抖音 Cookie 请求头 | 读取 `DY_REC_COOKIES` |
+| `--cookies-file <path>` | 从文件读取单行 Cookie 请求头 | - |
+
+`record` 可简写为 `r`，也可以省略。直播录制需要数字房间 ID 或 `live.douyin.com` 直播间链接。抖音短视频的完整链接或分享链接请传给 `download`。使用 `--cookies-file` 时请省略 `--cookies`。
 
 #### 检测模式说明
 
 - `hybrid`: API 优先，失败时自动回退到浏览器模式（推荐）
 - `api`: 仅使用 API 模式（可能需要 Cookie）
-- `browser`: 仅使用浏览器模式（较慢但可靠）
+- `browser`: 仅使用浏览器模式，自动选择画质。混合模式回退到浏览器时也使用自动画质。
 
 #### 输出格式说明
 
 - `fmp4`: Fragmented MP4，支持边录边播，中断安全（推荐）
 - `ts`: MPEG-TS 格式，支持边录边播，中断安全
 - `mp4`: 标准 MP4 格式，兼容性最好，但中断会丢失数据
+
+分段录制也支持这三种格式。启用分段后，`--duration` 控制总时长，`--segment-duration` 控制每段的目标时长。实际切分点会受直播流的关键帧位置影响。
 
 ### `batch` - 配置文件批量处理
 
@@ -61,6 +68,8 @@ node dist/cli.js batch [options]
 **选项**:
 
 - `-c, --config <path>`: 配置文件路径 (默认: `config/config.json`)
+
+`batch` 可简写为 `b`。它检查一次配置中的房间，录完后打印结果并退出。API 确认未开播的房间会跳过，任务失败时退出码为 1。浏览器模式无法确认未开播时，会将未检测到直播流报告为失败。持续监控请使用 `watch`。
 
 ### `watch` - 监听模式
 
@@ -73,6 +82,8 @@ node dist/cli.js watch [options]
 - `-c, --config <path>`: 配置文件路径 (默认: `config/config.json`)
 - `-i, --interval <sec>`: 检查间隔（秒）
 
+`watch` 的别名是 `w` 和 `monitor`。命令行间隔优先于配置，默认 60 秒。每轮检查结束后才开始计时等待下一轮。为 `batch` 或 `watch` 显式传入 `--config` 时，文件必须存在。
+
 ### `download` - 短视频下载
 
 ```bash
@@ -84,10 +95,15 @@ node dist/cli.js download <url> [options]
 
 **选项**:
 
-- `-o, --output <file>`: 输出文件名
-- `--outdir <dir>`: 输出目录 (默认: `./recordings`)
-- `--timeout <seconds>`: 超时时间（秒）(默认: 30)
+- `-o, --output <file>`: 输出文件路径。相对路径必须位于 `--outdir` 下，绝对路径直接使用。省略时以视频 ID 命名。
+- `--outdir <dir>`: 输出目录 (默认: `./output/downloads`)
+- `--timeout <seconds>`: 各网络阶段的超时上限（默认 30 秒）。媒体传输按无数据时间计时。
 - `--headful`: 显示浏览器窗口（用于调试）
+- `--overwrite`: 下载成功后替换已有视频和元数据。默认保留已有文件，目标视频已存在时会报错。
+
+`download` 的别名是 `d` 和 `get`。
+
+下载器使用 `ffprobe` 检查媒体轨道。抖音分别提供音频和视频时，下载器使用 `ffmpeg` 将两条轨道合并为一个 MP4。
 
 ## 输出格式选择
 
@@ -120,7 +136,7 @@ node dist/cli.js 379595210124 --format ts
 ### 分段录制（每 30 分钟一段）
 
 ```bash
-node dist/cli.js 379595210124 --segment --segment-duration 1800
+node dist/cli.js 379595210124 --segment-duration 1800
 ```
 
 ### 使用配置文件批量处理

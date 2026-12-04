@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { muxMedia, resolveMediaSources } from '../dist/download/douyinMedia.js';
+import { parseVideoDetails } from '../dist/download/douyinVideoDetails.js';
+
+const run = promisify(execFile);
+const cdn = 'https://v11-weba.douyinvod.com';
+
+test('extracts media only from the requested Douyin item', () => {
+  const response = {
+    aweme_detail: {
+      aweme_id: '123',
+      video: {
+        duration: 2000,
+        play_addr_h264: { url_list: [cdn + '/video', 'https://www.douyin.com/play'] },
+        bit_rate_audio: [{ audio_meta: { url_list: { main_url: cdn + '/audio' } } }],
+      },
+    },
+  };
+  assert.equal(parseVideoDetails(response, '456'), undefined);
+  assert.deepEqual(parseVideoDetails(response, '123'), {
+    videoId: '123',
+    duration: 2,
+    videoUrls: [cdn + '/video'],
+    audioUrls: [cdn + '/audio'],
+    hasSeparateAudio: true,
+  });
+});
+
+test('selects declared tracks and distinguishes media failures', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'dy-rec-media-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
+  const video = ['-f', 'lavfi', '-i', 'color=s=80x80:r=10'];
+  const audio = ['-f', 'lavfi', '-i', 'sine=frequency=440'];
+  const fixtures = new Map();
+  for (const [name, args] of [
+    ['video.mp4', [...video, '-t', '2']],
+    ['audio.m4a', [...audio, '-t', '2']],
+    ['short.m4a', [...audio, '-t', '0.4']],
+    ['combined.mp4', [...video, ...audio, '-t', '2']],
+  ]) {
+    const path = join(dir, name);
+    await run(ffmpeg, ['-v', 'error', ...args, path]);
+    fixtures.set('/' + name, await readFile(path));
+  }
+
+  const server = createServer(async (request, response) => {
+    const fixture = fixtures.get(request.url);
+    if (!fixture) {
+      response.writeHead(404).end();
+      return;
+    }
+    if (request.url === '/audio.m4a') await delay(50);
+    response.writeHead(200, { 'content-length': fixture.length }).end(fixture);
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const url = (name) => 'http://127.0.0.1:' + server.address().port + '/' + name;
+  const videoUrl = url('video.mp4');
+  const audioUrl = url('audio.m4a');
+  const details = {
+    videoId: '123',
+    duration: 2,
+    videoUrls: [videoUrl],
+    audioUrls: [],
+    hasSeparateAudio: false,
+  };
+  const resolve = (changes) => resolveMediaSources({ ...details, ...changes }, 'test', 5000);
+
+  assert.deepEqual(
+    await resolve({
+      audioUrls: [url('short.m4a'), audioUrl],
+      hasSeparateAudio: true,
+    }),
+    { videoUrl, audioUrl }
+  );
+  assert.deepEqual(await resolve({ videoUrls: [videoUrl, url('404')] }), { videoUrl });
+  assert.deepEqual(
+    await resolve({
+      videoUrls: [videoUrl, url('combined.mp4')],
+      audioUrls: [url('404')],
+      hasSeparateAudio: true,
+    }),
+    { videoUrl: url('combined.mp4') }
+  );
+  await assert.rejects(
+    resolve({ audioUrls: [url('short.m4a')], hasSeparateAudio: true }),
+    /时长匹配的音频流/
+  );
+  await assert.rejects(resolve({ videoUrls: [url('404')] }), /读取抖音媒体流失败/);
+  await assert.rejects(resolve({ duration: 9 }), /作品详情时长匹配/);
+
+  await muxMedia(join(dir, 'video.mp4'), join(dir, 'audio.m4a'), join(dir, 'merged.mp4'));
+  const { stdout } = await run(process.env.FFPROBE_PATH || 'ffprobe', [
+    '-v',
+    'error',
+    '-show_entries',
+    'stream=codec_type',
+    '-of',
+    'json',
+    join(dir, 'merged.mp4'),
+  ]);
+  assert.deepEqual(
+    JSON.parse(stdout).streams.map((stream) => stream.codec_type),
+    ['video', 'audio']
+  );
+
+  const ffprobe = process.env.FFPROBE_PATH;
+  process.env.FFPROBE_PATH = join(dir, 'missing-ffprobe');
+  try {
+    await assert.rejects(resolve({}), /找不到 ffprobe/);
+  } finally {
+    if (ffprobe === undefined) delete process.env.FFPROBE_PATH;
+    else process.env.FFPROBE_PATH = ffprobe;
+  }
+});

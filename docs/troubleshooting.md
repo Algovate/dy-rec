@@ -6,7 +6,7 @@
 
 ```bash
 # ❌ 错误
-npm start record -r 379595210124
+npm start record 379595210124
 
 # ✅ 正确
 npm start -- 379595210124
@@ -15,12 +15,13 @@ npm start -- 379595210124
 node dist/cli.js 379595210124
 ```
 
-## FFmpeg 未找到
+## FFmpeg 或 ffprobe 未找到
 
-确保 FFmpeg 已安装并配置到 PATH:
+确保 FFmpeg 已安装并配置到 PATH。短视频下载还需要同一发行包中的 ffprobe。
 
 ```bash
 ffmpeg -version
+ffprobe -version
 ```
 
 如果未安装，请根据你的操作系统安装 FFmpeg：
@@ -28,6 +29,8 @@ ffmpeg -version
 - **macOS**: `brew install ffmpeg`
 - **Ubuntu/Debian**: `sudo apt install ffmpeg`
 - **Windows**: 从 [FFmpeg 官网](https://ffmpeg.org/download.html) 下载并配置到 PATH
+
+下载命令也支持用 `FFMPEG_PATH` 和 `FFPROBE_PATH` 指定对应的可执行文件。
 
 ## 编译错误
 
@@ -49,7 +52,7 @@ tsc src/cli.ts
 
 1. **需要 Cookie**: 抖音 API 可能有反爬虫机制，需要配置 Cookie
    ```bash
-   node dist/cli.js 379595210124 -m api --cookies "your_cookie_here"
+   node dist/cli.js 379595210124 -m api --cookies-file cookie.txt
    ```
 
 2. **API 已更新**: 抖音可能更新了 API 格式，此时应使用浏览器模式
@@ -80,6 +83,6 @@ tsc src/cli.ts
 
 1. 确保已安装 Chromium/Chrome
 2. 检查系统权限设置
-3. 尝试使用 `--headful` 选项查看浏览器窗口（如果支持）
+3. 下载短视频时用 `download --headful` 查看浏览器窗口。批量录制或监听时可设置配置项 `browser.headless` 为 `false`。
 4. 检查防火墙和代理设置
 

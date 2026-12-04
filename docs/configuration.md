@@ -4,13 +4,15 @@
 
 默认配置文件路径：`config/config.json`
 
+使用 `-c` 指定的文件必须存在。省略 `-c` 且默认文件不存在时，程序会生成空房间列表的示例配置。
+
 ## 配置文件示例
 
 ```json
 {
   "mode": "hybrid",
   "output": {
-    "dir": "./downloads",
+    "dir": "./output/recordings",
     "format": "fmp4",
     "segmentDuration": 3600,
     "segmentEnabled": false
@@ -22,7 +24,6 @@
     "retryDelay": 5000
   },
   "watch": {
-    "enabled": false,
     "interval": 60,
     "autoStart": true
   },
@@ -74,16 +75,17 @@
 
 监听配置：
 
-- `enabled`: 是否启用监听模式
-- `interval`: 检查间隔（秒）
+- `interval`: 每轮检查结束到下一轮开始之间的等待时间（正整数秒）
 - `autoStart`: 开播时是否自动开始录制
+
+用 `watch` 启动持续监听。旧配置里的 `watch.enabled` 不再改变 `batch` 的行为。
 
 ### `rooms`
 
 房间列表，每个房间包含：
 
 - `url`: 直播间 URL
-- `quality`: 画质设置
+- `quality`: 此房间的 API 检测画质，优先于 `recording.quality`
 - `enabled`: 是否启用
 
 ### `api`
