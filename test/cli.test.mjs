@@ -20,6 +20,7 @@ test('CLI version follows the package and the existing aliases resolve', () => {
     ['watch', 'w', 'monitor'],
     ['batch', 'b'],
     ['download', 'd', 'get'],
+    ['doctor'],
   ]) {
     const help = runCli(primary, '--help');
     assert.equal(help.status, 0);
@@ -37,6 +38,8 @@ test('rejects invalid enums, durations, intervals, and extra arguments before do
     [['watch', '--interval', '-1'], /Expected an integer/],
     [['batch', '--config', ''], /Expected a non-empty path/],
     [['download', 'https://v.douyin.com/example/', '--timeout', '12abc'], /Expected an integer/],
+    [['download', 'https://v.douyin.com/example/', '--concurrency', '0'], /Expected an integer/],
+    [['download', 'https://v.douyin.com/example/', '--retries', '99'], /Expected an integer/],
     [['record', '123', 'extra'], /too many arguments/],
     [['record', 'https://example.invalid/123'], /房间 ID/],
     [['batch', 'extra'], /too many arguments/],

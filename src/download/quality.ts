@@ -28,7 +28,8 @@ function ascending(tracks: VideoTrack[]): VideoTrack[] {
  * - `hd` / `sd`：优先分辨率 ≤ 上限的档（降序），超出上限的作为回退
  * - `ld`：分辨率升序（取最低档）
  *
- * 回退策略保证「尽力而为」：即使没有完全满足档位的流，也不会直接失败。
+ * 回退策略保证「尽力而为」：`hd`/`sd` 在没有满足上限的档时退到最低可用档，
+ * `uhd` 在没有 1080 以上档时退到最高可用档，都不直接失败。
  */
 export function selectTracks(tracks: VideoTrack[], quality: Quality = 'origin'): VideoTrack[] {
   if (!tracks.length) return [];
@@ -54,6 +55,8 @@ export function selectTracks(tracks: VideoTrack[], quality: Quality = 'origin'):
   const within = sorted.filter(
     (track) => track.resolution !== undefined && track.resolution <= cap
   );
+  if (!within.length) return ascending(tracks);
+
   const above = sorted.filter((track) => track.resolution !== undefined && track.resolution > cap);
   const unknown = sorted.filter((track) => track.resolution === undefined);
   return [...within, ...above, ...unknown];

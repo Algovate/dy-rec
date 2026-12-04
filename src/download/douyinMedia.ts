@@ -8,12 +8,14 @@ import type { VideoDetails } from './douyinVideoDetails.js';
 export const DOUYIN_REFERER = 'https://www.douyin.com/';
 const runCommand = promisify(execFile);
 
-interface MediaTrack {
+export interface MediaTrack {
   url: string;
   duration: number;
   hasVideo: boolean;
   hasAudio: boolean;
 }
+
+export type ProbeFn = (url: string, signal: AbortSignal) => Promise<MediaTrack>;
 
 export interface MediaSources {
   videoUrl: string;
@@ -24,6 +26,10 @@ export interface MediaSources {
 
 export interface ResolveOptions {
   quality?: Quality;
+  /** 注入式探测函数，测试时可绕过真实的 ffprobe */
+  probe?: ProbeFn;
+  /** 是否具备探测能力（默认检查 ffprobe 是否可用） */
+  probeAvailable?: () => Promise<boolean>;
 }
 
 function sameDuration(first: number, second: number): boolean {
@@ -81,18 +87,22 @@ export async function resolveMediaSources(
   const candidates = selectTracks(details.tracks, quality);
   if (!candidates.length) throw new Error('未找到可用的视频流');
 
-  const probeAvailable = await hasBinary(ffprobeBinary());
+  const probeAvailable = options.probeAvailable
+    ? await options.probeAvailable()
+    : await hasBinary(ffprobeBinary());
   if (!probeAvailable) {
     if (details.hasSeparateAudio) throw missingBinaryError('ffmpeg');
     return { videoUrl: candidates[0].url, verified: false };
   }
 
   const signal = AbortSignal.timeout(timeout);
+  const probe: ProbeFn =
+    options.probe ?? ((url, probeSignal) => probeMedia(url, userAgent, probeSignal));
   let probeFailed = false;
   const inspect = async (url: string): Promise<MediaTrack | undefined> => {
     if (signal.aborted) return;
     try {
-      return await probeMedia(url, userAgent, signal);
+      return await probe(url, signal);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         throw missingBinaryError('ffprobe');

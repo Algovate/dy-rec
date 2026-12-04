@@ -11,6 +11,8 @@
 - **多种输出格式**: MP4、TS、Fragmented MP4，支持边录边播和中断安全
 - **短视频下载**: 支持下载抖音短视频（支持短链和完整链接）
 - **下载增强**: 画质档位选择、分阶段失败重试、断点续传、受限视频 Cookie、静默输出路径
+- **批量下载**: 多链接或链接文件，并发数可控，单条失败不中断
+- **环境自检**: `doctor` 检查浏览器、FFmpeg、CDN 规则与接口契约
 - **自动重连**: 录制中断时自动检测并重连
 - **房间监控**: 自动监控多个直播间，开播时自动开始录制
 - **分段录制**: 支持按时长分段录制，避免单个文件过大
@@ -41,6 +43,9 @@ node dist/cli.js record 379595210124
 
 # 开发模式（无需编译）
 npm run dev 379595210124
+
+# 环境与契约自检
+node dist/cli.js doctor
 ```
 
 **注意**: 使用 `npm start` 时需要用 `--` 分隔参数：`npm start -- 379595210124`
@@ -89,6 +94,9 @@ file=$(node dist/cli.js download --quiet 'https://v.douyin.com/xxxxxx/')
 
 # 受限视频可带 Cookie
 node dist/cli.js download 'https://v.douyin.com/xxxxxx/' --cookies-file ./cookie.txt
+
+# 批量下载（链接文件，每行一个）
+node dist/cli.js download --file urls.txt --concurrency 3
 ```
 
 下载默认保留已有文件，需要重新下载并替换时加上 `--overwrite`；失败重试次数可用 `--retries` 调整（默认 2）。
@@ -116,6 +124,7 @@ node dist/cli.js watch -i 30 -c config.json
 ## 文档
 
 - [使用指南](docs/usage.md) - 详细的命令选项和使用示例
+- [接口契约](docs/contracts/douyin-web.md) - 下载依赖的端点、字段与 CDN 规则
 - [配置说明](docs/configuration.md) - 配置文件详解
 - [开发指南](docs/development.md) - 项目结构和开发说明
 - [故障排除](docs/troubleshooting.md) - 常见问题和解决方案

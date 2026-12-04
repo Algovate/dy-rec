@@ -32,8 +32,15 @@ test('ld prefers the lowest resolution', () => {
   assert.deepEqual(urls('ld'), ['low', 'sd', 'hd', 'uhd', 'unknown']);
 });
 
-test('falls back to the highest available when no track meets the cap', () => {
-  const onlyHigh = [{ url: 'uhd', resolution: 1080 }];
-  assert.deepEqual(selectTracks(onlyHigh, 'sd'), onlyHigh);
+test('falls back to the lowest available when no track meets the cap', () => {
+  const highOnly = [
+    { url: 'uhd', resolution: 1080 },
+    { url: 'hd', resolution: 720 },
+  ];
+  assert.deepEqual(urls('sd'), ['sd', 'low', 'uhd', 'hd', 'unknown']);
+  assert.deepEqual(
+    selectTracks(highOnly, 'sd').map((track) => track.url),
+    ['hd', 'uhd']
+  );
   assert.deepEqual(selectTracks([], 'origin'), []);
 });

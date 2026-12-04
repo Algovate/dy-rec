@@ -1,7 +1,7 @@
 import type { HTTPResponse, Page } from 'puppeteer';
 import { DOUYIN_VIDEO_BASE_URL } from '../constants.js';
 
-const MEDIA_CDN_URL = /^https:\/\/v\d+-web[a-z]*\.douyinvod\.com\//;
+export const MEDIA_CDN_URL = /^https:\/\/v\d+-web[a-z]*\.douyinvod\.com\//;
 
 interface PlaybackAddress {
   url_list?: string[] | Record<string, string>;

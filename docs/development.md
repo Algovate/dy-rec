@@ -37,6 +37,12 @@ npm run format:check
 
 # 类型检查（不生成文件）
 npm run type-check
+
+# 环境与契约自检
+node dist/cli.js doctor
+
+# 重新采集契约 fixture（抖音改版后）
+npm run fixture:record -- 'https://v.douyin.com/xxxxxx/'
 ```
 
 ## TypeScript 配置
@@ -52,4 +58,22 @@ npm run type-check
 3. 使用 `npm run lint` 检查代码
 4. 使用 `npm run build` 编译项目
 5. 测试编译后的代码
+
+## 下载模块与契约维护
+
+下载链路按层拆分，改动时尽量只动一层：
+
+| 模块 | 职责 |
+|---|---|
+| `src/download/douyinVideoDetails.ts` | 拦截 detail 响应、解析候选流与 CDN 白名单 |
+| `src/download/quality.ts` | 纯函数选流（档位、分辨率排序） |
+| `src/download/douyinMedia.ts` | 探测轨道、匹配时长、注入式 probe、合并 |
+| `src/download/videoDownloader.ts` | 浏览器采集、分阶段重试、断点续传、Cookie |
+| `src/cli/handlers/doctorHandler.ts` | 分层自检（浏览器 / FFmpeg / 正则 / 契约 / 实时探测） |
+
+契约的唯一事实源是 `docs/contracts/douyin-web.md`。抖音改版时的标准动作：
+
+1. `node dist/cli.js doctor` 判断是哪一层坏了
+2. 若契约变化，`npm run fixture:record -- '<链接>'` 重采 fixture，对比 diff
+3. 更新解析逻辑与契约文档，再跑 `npm test`
 

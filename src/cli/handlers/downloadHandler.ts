@@ -38,8 +38,7 @@ export async function downloadVideo(options: DownloadOptions): Promise<void> {
     cookies,
   } = options;
 
-  Logger.setStderr(true);
-  Logger.setQuiet(!!quiet);
+  Logger.enterScope({ quiet: !!quiet, stderr: true });
 
   try {
     Logger.log(chalk.blue('\n=== Douyin Video Downloader ===\n'));
@@ -109,7 +108,6 @@ export async function downloadVideo(options: DownloadOptions): Promise<void> {
     // stdout 只写路径，供脚本直接消费
     process.stdout.write(result.outputPath + '\n');
   } finally {
-    Logger.setQuiet(false);
-    Logger.setStderr(false);
+    Logger.exitScope();
   }
 }

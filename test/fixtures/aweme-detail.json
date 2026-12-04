@@ -1,0 +1,116 @@
+{
+  "_meta": {
+    "capturedAt": "2026-12-04T13:42:46.510Z",
+    "sourcePage": "https://v.douyin.com/cjMcPws-aYM/",
+    "note": "真实响应经脱敏：仅保留解析依赖字段，URL 已替换为占位路径"
+  },
+  "aweme_detail": {
+    "aweme_id": "7000000000000000001",
+    "video": {
+      "duration": 40239,
+      "play_addr": {
+        "url_list": [
+          "https://v26-web.douyinvod.com/video/placeholder-1",
+          "https://v11-weba.douyinvod.com/video/placeholder-2",
+          "https://example.invalid/asset/3"
+        ]
+      },
+      "play_addr_h264": {
+        "url_list": [
+          "https://v26-web.douyinvod.com/video/placeholder-4",
+          "https://v11-weba.douyinvod.com/video/placeholder-5",
+          "https://example.invalid/asset/6"
+        ]
+      },
+      "play_addr_265": {
+        "url_list": [
+          "https://v26-web.douyinvod.com/video/placeholder-7",
+          "https://v11-weba.douyinvod.com/video/placeholder-8",
+          "https://example.invalid/asset/9"
+        ]
+      },
+      "bit_rate": [
+        {
+          "gear_name": "normal_720_0",
+          "play_addr": {
+            "url_list": [
+              "https://v26-web.douyinvod.com/video/placeholder-10",
+              "https://v11-weba.douyinvod.com/video/placeholder-11",
+              "https://example.invalid/asset/12"
+            ]
+          }
+        },
+        {
+          "gear_name": "low_720_0",
+          "play_addr": {
+            "url_list": [
+              "https://v26-web.douyinvod.com/video/placeholder-13",
+              "https://v11-weba.douyinvod.com/video/placeholder-14",
+              "https://example.invalid/asset/15"
+            ]
+          }
+        },
+        {
+          "gear_name": "low_540_0",
+          "play_addr": {
+            "url_list": [
+              "https://v26-web.douyinvod.com/video/placeholder-16",
+              "https://v11-weba.douyinvod.com/video/placeholder-17",
+              "https://example.invalid/asset/18"
+            ]
+          }
+        },
+        {
+          "gear_name": "lower_540_0",
+          "play_addr": {
+            "url_list": [
+              "https://v26-web.douyinvod.com/video/placeholder-19",
+              "https://v11-weba.douyinvod.com/video/placeholder-20",
+              "https://example.invalid/asset/21"
+            ]
+          }
+        },
+        {
+          "gear_name": "adapt_lowest_720_1",
+          "play_addr": {
+            "url_list": [
+              "https://v26-web.douyinvod.com/video/placeholder-22",
+              "https://v11-weba.douyinvod.com/video/placeholder-23",
+              "https://example.invalid/asset/24"
+            ]
+          }
+        },
+        {
+          "gear_name": "adapt_low_540_0",
+          "play_addr": {
+            "url_list": [
+              "https://v26-web.douyinvod.com/video/placeholder-25",
+              "https://v11-weba.douyinvod.com/video/placeholder-26",
+              "https://example.invalid/asset/27"
+            ]
+          }
+        },
+        {
+          "gear_name": "adapt_540_1",
+          "play_addr": {
+            "url_list": [
+              "https://v26-web.douyinvod.com/video/placeholder-28",
+              "https://v11-weba.douyinvod.com/video/placeholder-29",
+              "https://example.invalid/asset/30"
+            ]
+          }
+        },
+        {
+          "gear_name": "adapt_lower_540_1",
+          "play_addr": {
+            "url_list": [
+              "https://v26-web.douyinvod.com/video/placeholder-31",
+              "https://v11-weba.douyinvod.com/video/placeholder-32",
+              "https://example.invalid/asset/33"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

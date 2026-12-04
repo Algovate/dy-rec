@@ -87,20 +87,22 @@ node dist/cli.js watch [options]
 ### `download` - 短视频下载
 
 ```bash
-node dist/cli.js download <url> [options]
+node dist/cli.js download <urls...> [options]
 ```
 
 **参数**:
-- `<url>`: 抖音视频链接（必填，支持短链和完整链接）
+- `<urls...>`: 一个或多个抖音视频链接（必填，支持短链和完整链接）
 
 **选项**:
 
-- `-o, --output <file>`: 输出文件路径。相对路径必须位于 `--outdir` 下，绝对路径直接使用。省略时以视频 ID 命名。
+- `-o, --output <file>`: 输出文件路径，仅用于单个链接。相对路径必须位于 `--outdir` 下，绝对路径直接使用。省略时以视频 ID 命名。
 - `--outdir <dir>`: 输出目录 (默认: `./output/downloads`)
+- `--file <path>`: 从文件读取链接列表，每行一个，`#` 开头为注释
+- `--concurrency <count>`: 批量下载并发数（1-50，默认 5）
 - `--timeout <seconds>`: 各网络阶段的超时上限（默认 30 秒）。媒体传输按无数据时间计时。
 - `--headful`: 显示浏览器窗口（用于调试）
 - `--overwrite`: 下载成功后替换已有视频和元数据。默认保留已有文件，目标视频已存在时会报错。
-- `-q, --quality <quality>`: 下载画质档位，默认 `origin`（最高可用）。`uhd` 优先 1080 及以上，`hd` / `sd` 分别优先 ≤720 / ≤480 中的最高档，`ld` 取最低档；没有满足档位的流时自动回退到最高可用。
+- `-q, --quality <quality>`: 下载画质档位，默认 `origin`（最高可用）。`uhd` 优先 1080 及以上，`hd` / `sd` 分别优先 ≤720 / ≤480 中的最高档，`ld` 取最低档；没有满足上限的档时退到最低可用档。
 - `--retries <count>`: 失败重试次数（0-10，默认 2）。获取播放信息与下载媒体分阶段重试；媒体传输在服务端支持 `Range` 时断点续传。
 - `--quiet`: 只在 stdout 输出最终文件路径，日志与进度写入 stderr，便于脚本使用。
 - `--cookies <cookies>` / `--cookies-file <path>`: 访问受限或需登录视频的 Cookie header，二者互斥；也可通过环境变量 `DY_REC_COOKIES` 提供。
@@ -114,6 +116,36 @@ file=$(node dist/cli.js download --quiet 'https://v.douyin.com/xxxxxx/')
 ```
 
 下载器默认选择最高分辨率档位。只有当视频的音轨独立、需要合并时才强依赖 `ffmpeg`；缺少 FFmpeg 时，普通视频会跳过音画校验并给出提示，而不是直接失败。
+
+批量下载：
+
+```bash
+# 多个链接
+node dist/cli.js download 'https://v.douyin.com/a/' 'https://v.douyin.com/b/'
+
+# 从文件读取链接（每行一个，# 为注释）
+node dist/cli.js download --file urls.txt --concurrency 3
+
+# 只输出成功产物的路径
+node dist/cli.js download --file urls.txt --quiet
+```
+
+批量模式下单条失败不会中断其余任务，结束时以失败条数汇总；存在失败时退出码为 1。
+
+### `doctor` - 环境与契约自检
+
+```bash
+node dist/cli.js doctor
+```
+
+输出各项检查结果：Chromium、ffprobe、ffmpeg、CDN 正则、契约 fixture。任何 `✗` 项都会让退出码变为 1；`!` 只是警告。
+
+```bash
+# 额外用真实链接探测一次浏览器与契约（不下载媒体）
+node dist/cli.js doctor --url 'https://v.douyin.com/xxxxxx/'
+```
+
+抖音改版后，用 `npm run fixture:record -- '<链接>'` 重新采集契约基线，详见 [契约文档](contracts/douyin-web.md)。
 
 ## 输出格式选择
 

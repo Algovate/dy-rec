@@ -13,6 +13,11 @@ export class Logger {
   private static isQuiet = false;
   private static useStderr = false;
 
+  /** 作用域嵌套计数：并发批处理时保证只有最外层能恢复全局状态 */
+  private static scopeDepth = 0;
+  private static savedQuiet = false;
+  private static savedStderr = false;
+
   static setVerbose(verbose: boolean): void {
     this.isVerbose = verbose;
   }
@@ -27,6 +32,31 @@ export class Logger {
 
   static setStderr(stderr: boolean): void {
     this.useStderr = stderr;
+  }
+
+  /**
+   * 进入日志作用域：最外层记录并应用配置，嵌套层直接复用。
+   */
+  static enterScope(options: { quiet?: boolean; stderr?: boolean }): void {
+    if (this.scopeDepth === 0) {
+      this.savedQuiet = this.isQuiet;
+      this.savedStderr = this.useStderr;
+      this.isQuiet = !!options.quiet;
+      this.useStderr = !!options.stderr;
+    }
+    this.scopeDepth += 1;
+  }
+
+  /**
+   * 退出日志作用域：只有最外层退出时才恢复进入前的状态。
+   */
+  static exitScope(): void {
+    if (this.scopeDepth === 0) return;
+    this.scopeDepth -= 1;
+    if (this.scopeDepth === 0) {
+      this.isQuiet = this.savedQuiet;
+      this.useStderr = this.savedStderr;
+    }
   }
 
   private static stdout(): typeof console.log {

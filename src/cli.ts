@@ -4,7 +4,8 @@ import { createRequire } from 'node:module';
 import { Command, InvalidArgumentError, Option } from 'commander';
 import { recordSingleRoom, type RecordOptions } from './cli/handlers/recordHandler.js';
 import { recordWithConfig, watchRooms } from './cli/handlers/configHandler.js';
-import { downloadVideo, type DownloadOptions } from './cli/handlers/downloadHandler.js';
+import { downloadMany, type BatchDownloadOptions } from './cli/handlers/batchDownloadHandler.js';
+import { runDoctor } from './cli/handlers/doctorHandler.js';
 import { resolveCookieHeader } from './cli/cookies.js';
 import { getErrorMessage } from './utils/errors.js';
 import { Logger } from './utils/logger.js';
@@ -20,6 +21,8 @@ import {
   DEFAULT_DOWNLOAD_TIMEOUT,
   DEFAULT_DOWNLOAD_QUALITY,
   DEFAULT_DOWNLOAD_RETRIES,
+  DEFAULT_MAX_CONCURRENT_TASKS,
+  MAX_DOWNLOAD_CONCURRENCY,
   MAX_DOWNLOAD_RETRIES,
   MAX_TIMER_SECONDS,
   VALID_DETECTION_MODES,
@@ -51,6 +54,19 @@ function retryCount(value: string): number {
     parsed > MAX_DOWNLOAD_RETRIES
   ) {
     throw new InvalidArgumentError(`Expected an integer from 0 to ${MAX_DOWNLOAD_RETRIES}.`);
+  }
+  return parsed;
+}
+
+function concurrencyCount(value: string): number {
+  const parsed = Number(value);
+  if (
+    !/^\d+$/.test(value) ||
+    !Number.isSafeInteger(parsed) ||
+    parsed < 1 ||
+    parsed > MAX_DOWNLOAD_CONCURRENCY
+  ) {
+    throw new InvalidArgumentError(`Expected an integer from 1 to ${MAX_DOWNLOAD_CONCURRENCY}.`);
   }
   return parsed;
 }
@@ -173,9 +189,20 @@ program
   .command('download')
   .aliases(['d', 'get'])
   .description('Download a Douyin video (short video/VOD)')
-  .argument('<url>', 'Douyin video URL (short link or full URL)')
-  .option('-o, --output <file>', 'Output file path (relative paths are under --outdir)', filePath)
+  .argument('<urls...>', 'Douyin video URL(s) (short link or full URL)')
+  .option(
+    '-o, --output <file>',
+    'Output file path (single URL only; relative paths are under --outdir)',
+    filePath
+  )
   .option('--outdir <dir>', 'Output directory', filePath, DEFAULT_OUTPUT_DIR)
+  .option('--file <path>', 'Read video URLs from a file (one per line, # for comments)', filePath)
+  .option(
+    '--concurrency <count>',
+    'Max concurrent downloads in batch mode',
+    concurrencyCount,
+    DEFAULT_MAX_CONCURRENT_TASKS
+  )
   .option(
     '--timeout <seconds>',
     'Network timeout per phase in seconds',
@@ -200,17 +227,26 @@ program
   .option('--cookies-file <path>', 'Read the Douyin Cookie header from a file', filePath)
   .action(
     async (
-      url: string,
-      options: Omit<DownloadOptions, 'url' | 'cookies'> & {
+      urls: string[],
+      options: Omit<BatchDownloadOptions, 'urls' | 'cookies'> & {
         cookies?: string;
         cookiesFile?: string;
       }
     ) => {
-      const { cookiesFile, ...downloadOptions } = options;
+      const { cookiesFile, ...batchOptions } = options;
       const cookies = await resolveCookieHeader({ cookies: options.cookies, cookiesFile });
-      await downloadVideo({ ...downloadOptions, url, cookies });
+      await downloadMany({ ...batchOptions, urls, cookies });
     }
   );
+
+program
+  .command('doctor')
+  .description('Check the download environment and the Douyin detail contract')
+  .option('--url <url>', 'Also probe a live video URL through the browser')
+  .option('--fixture <path>', 'Contract fixture path', filePath)
+  .action(async (options: { url?: string; fixture?: string }) => {
+    process.exitCode = await runDoctor(options);
+  });
 
 void program.parseAsync().catch((error: unknown) => {
   Logger.error(`\n[Error] ${getErrorMessage(error)}`);
