@@ -117,6 +117,8 @@ node dist/cli.js watch [-c <path>] [-i <seconds>]
 | `-c, --config <path>` | 配置文件路径 |
 | `-i, --interval <seconds>` | 检查间隔；命令行优先于配置，默认 60 秒 |
 
+`watch` 始终通过直播 API 判断房间是否开播。配置中的 `mode` 控制任务入队后的探流方式，即使设为 `browser`，也仍需先由 API 确认开播。轮询需要登录态时，在[配置文件](configuration.md#api)中设置 `api.cookies`。
+
 每轮检查结束后才开始等待下一轮。房间仍在线、没有活动或待执行的任务时，`watch` 会在 `recording.retryDelay` 结束后的下一轮检查重新排队。确认下播会停止对应任务，查询失败或未知状态会保留最近一次确认结果。
 
 ## Cookie 与环境变量

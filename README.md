@@ -18,7 +18,7 @@
 ## 安装
 
 ```bash
-git clone git@github.com:Algovate/dy-rec.git dy-capture
+git clone https://github.com/Algovate/dy-capture.git
 cd dy-capture
 npm install
 npm run build

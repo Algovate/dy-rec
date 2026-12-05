@@ -26,7 +26,10 @@
 | `video.play_addr_265.url_list` | 同上 | 兜底媒体地址（H.265） | 同上 |
 | `video.bit_rate[].gear_name` | string | 解析分辨率，形如 `normal_720_0` | 分辨率未知，选流退化 |
 | `video.bit_rate[].play_addr.url_list` | 同上 | 分档媒体地址 | 该档不可用 |
-| `video.bit_rate_audio[].audio_meta.url_list` | 同上 | 独立音轨地址 | 判定为无独立音轨，无法合并 |
+| `video.bit_rate_audio` | object[] | 非空数组表示作品声明了独立音轨 | 缺失或为空时视为未声明独立音轨 |
+| `video.bit_rate_audio[].audio_meta.url_list` | string[] 或 object | 独立音轨地址 | 该条目无法提供合并所需的音频 URL |
+
+作品声明了独立音轨，但未提供可用的音频 URL 时，仍可选用通过校验且自带音轨的视频流。如果只找到无声视频流且无法匹配独立音轨，下载可能以契约漂移（`CONTRACT_DRIFT`，退出码 `4`）失败。
 
 ### 分辨率解析
 

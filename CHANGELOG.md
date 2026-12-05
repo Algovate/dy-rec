@@ -6,6 +6,7 @@
 
 ### Changed
 
+- **破坏性变更**：npm 包名由 `dy-rec` 改为 `dy-capture`，全局命令也改为 `dy-capture`。升级时请更新脚本和定时任务中的命令，并将 Cookie 环境变量 `DY_REC_COOKIES` 改为 `DY_CAPTURE_COOKIES`。
 - 重构：下载管线拆分为 `retry` / `transfer` / `browserSession` / `metadata` 模块，CLI 命令注册拆分为 `cli/commands/*`，对外行为不变。
 - 文档：整体重写，按「快速开始 → 录制 → 下载 → 配置 → 故障排除 → 开发 → 契约」组织。
 
