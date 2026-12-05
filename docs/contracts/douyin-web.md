@@ -55,7 +55,7 @@ npm run fixture:record -- 'https://v.douyin.com/xxxxxx/'
   - `aweme_id` 替换为固定占位值
   - 媒体 URL 只保留原始 CDN 主机名，路径与查询串替换为 `placeholder-<n>`
   - 非 CDN 域名替换为 `example.invalid`
-- 判读：`npm test` 中契约用例变红，表示结构或 CDN 规则发生变化
+- 契约测试验证解析器和 CDN 规则与入库样本的兼容性。线上变化使用真实链接探测，并对比新旧 fixture
 
 采集时机：抖音改版后、以及 douyin-dl 归档前。fixture 必须在改版前入库，否则前后无法对比。
 
@@ -66,10 +66,10 @@ npm run fixture:record -- 'https://v.douyin.com/xxxxxx/'
 | 检查项 | 失败含义 | 下一步 |
 |---|---|---|
 | Chromium | 浏览器不可用 | `npx puppeteer browsers install chrome` |
-| ffprobe / ffmpeg | 可选依赖缺失 | 仅分离音轨视频受影响 |
-| CDN 正则 | 域名形态变化 | 更新 `MEDIA_CDN_URL` 与 fixture |
-| 契约 fixture | 字段结构变化 | 重采 fixture，对比 diff 定位字段 |
-| 实时探测（`--url`） | 采集层或页面层问题 | 检查链接、登录态、Cookie |
+| ffprobe / ffmpeg | 媒体检查或独立音轨合并依赖缺失 | 根据下载需求安装对应工具 |
+| CDN 正则 | 固定 URL 样本与当前正则不符 | 对照样本检查 `MEDIA_CDN_URL` |
+| 契约 fixture | 本地样本无法通过契约检查 | 检查样本、解析器和 CDN 规则 |
+| 实时探测（`--url`） | 采集层或页面层问题 | 先确认链接可在未登录的浏览器中打开 |
 
 ## 6. 运行注意
 

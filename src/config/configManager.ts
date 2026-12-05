@@ -11,9 +11,11 @@ import {
   DEFAULT_RECONNECT_MAX_RETRIES,
   DEFAULT_RECONNECT_RETRY_DELAY,
   VALID_DETECTION_MODES,
+  VALID_OUTPUT_FORMATS,
   VALID_QUALITIES,
 } from '../constants.js';
 
+import type { OutputFormat } from '../recorders/baseRecorder.js';
 import { ConfigurationError, getErrorMessage } from '../utils/errors.js';
 
 export type DetectionMode = 'api' | 'browser' | 'hybrid';
@@ -23,7 +25,7 @@ export interface AppConfig {
   mode: DetectionMode;
   output: {
     dir: string;
-    format: string;
+    format: OutputFormat;
     segmentDuration: number;
     segmentEnabled: boolean;
   };
@@ -175,6 +177,13 @@ export class ConfigManager {
       );
     }
 
+    const outputFormat: unknown = config.output?.format;
+    if (outputFormat != null && !VALID_OUTPUT_FORMATS.includes(outputFormat as OutputFormat)) {
+      throw new ConfigurationError(
+        `无效的 output.format: ${String(outputFormat)}，必须是 ${VALID_OUTPUT_FORMATS.join('、')}`
+      );
+    }
+
     // 验证 quality
     if (config.recording.quality) {
       if (!VALID_QUALITIES.includes(config.recording.quality as (typeof VALID_QUALITIES)[number])) {
@@ -182,6 +191,19 @@ export class ConfigManager {
           `无效的 quality: ${config.recording.quality}，必须是 ${VALID_QUALITIES.join('、')}`
         );
       }
+    }
+
+    const { maxRetries, retryDelay } = config.recording;
+    if (maxRetries != null && (!Number.isSafeInteger(maxRetries) || maxRetries < 0)) {
+      throw new ConfigurationError('recording.maxRetries must be a non-negative integer');
+    }
+    if (
+      retryDelay != null &&
+      (!Number.isSafeInteger(retryDelay) || retryDelay < 0 || retryDelay > 2_147_483_647)
+    ) {
+      throw new ConfigurationError(
+        'recording.retryDelay must be a non-negative integer within the Node.js timer range'
+      );
     }
   }
 

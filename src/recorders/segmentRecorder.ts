@@ -2,7 +2,11 @@ import ffmpeg from 'fluent-ffmpeg';
 import * as path from 'path';
 import { DEFAULT_SEGMENT_DURATION } from '../constants.js';
 import { BaseRecorder, BaseRecorderOptions } from './baseRecorder.js';
-import { getStreamInputOptions, setupFfmpegHandlers } from './recorderCommon.js';
+import {
+  getHlsInputOptions,
+  getStreamInputOptions,
+  setupFfmpegHandlers,
+} from './recorderCommon.js';
 
 export interface SegmentRecorderOptions extends BaseRecorderOptions {
   segmentDuration?: number;
@@ -22,6 +26,7 @@ export interface SegmentRecordingOptions {
   segmentFormat?: string;
   duration?: number | null;
   cookies?: string;
+  isHls?: boolean;
 }
 
 export interface SegmentStatus {
@@ -95,7 +100,11 @@ export class SegmentRecorder extends BaseRecorder {
       console.log(`[Segment Recorder] Output pattern: ${segmentPattern}`);
 
       const command = ffmpeg(streamUrl)
-        .inputOptions(getStreamInputOptions(options.cookies))
+        .inputOptions(
+          options.isHls
+            ? getHlsInputOptions(options.cookies)
+            : getStreamInputOptions(options.cookies)
+        )
         .outputOptions(outputOptions)
         .videoCodec('copy')
         .audioCodec('aac')

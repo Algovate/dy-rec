@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 import test from 'node:test';
+import axios from 'axios';
+import puppeteer from 'puppeteer';
 import { DouyinApi } from '../dist/api/douyinApi.js';
+import { recordSingleRoom } from '../dist/cli/handlers/recordHandler.js';
 import { recordWithConfig, watchRooms } from '../dist/cli/handlers/configHandler.js';
 import { ConfigManager } from '../dist/config/configManager.js';
 import { DEFAULT_MAX_CONCURRENT_TASKS } from '../dist/constants.js';
-import { StreamDetector } from '../dist/core/streamDetector.js';
+import { BrowserController } from '../dist/core/browser.js';
+import { RoomOfflineError, StreamDetector } from '../dist/core/streamDetector.js';
 import { RoomWatcher } from '../dist/monitor/roomWatcher.js';
 import { FlvRecorder } from '../dist/recorders/flvRecorder.js';
 
@@ -58,6 +62,8 @@ test('watch preflights duplicate active room IDs, invalid rooms and invalid JSON
     [{ watch: { interval: 0 } }, /interval/i],
     [{ watch: { interval: '5' } }, /interval/i],
     [{ watch: { interval: 2_147_484 } }, /interval/i],
+    [{ recording: { maxRetries: 'invalid' } }, /maxRetries/i],
+    [{ recording: { retryDelay: 2_147_483_648 } }, /retryDelay/i],
   ]) {
     await assert.rejects(watchRooms({ file: await configFile(t, overrides) }), pattern);
   }
@@ -223,4 +229,245 @@ test('watch handles SIGTERM during its first poll without starting recordings', 
   assert.equal(checkRoom.mock.callCount(), 1);
   assert.equal(detect.mock.callCount(), 0);
   assert.equal(process.listenerCount('SIGTERM'), initialSignalListeners);
+});
+
+test('watch recovers a failed recording while the same room stays live', async (t) => {
+  const file = await configFile(t, {
+    recording: { quality: 'origin', reconnect: false, retryDelay: 1000 },
+  });
+  let pendingPoll = deferred();
+  let poll;
+  let now = 10_000;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(globalThis, 'setTimeout', (callback) => {
+    poll = callback;
+    pendingPoll.resolve();
+    return callback;
+  });
+  t.mock.method(globalThis, 'clearTimeout', () => {});
+  t.mock.method(DouyinApi.prototype, 'getRoomInfo', async () => ({
+    roomId: '123', status: 2, anchorName: 'host', title: 'title', roomData: {},
+  }));
+  let attempts = 0;
+  t.mock.method(StreamDetector.prototype, 'detectStream', async () => {
+    if (++attempts === 1) throw new Error('temporary lookup failure');
+    return {
+      mode: 'api', roomId: '123', anchorName: 'host', title: 'title',
+      quality: 'origin', recordUrl: 'https://example.invalid/live.flv',
+    };
+  });
+  const recorded = deferred();
+  t.mock.method(FlvRecorder.prototype, 'record', async (_url, filename) => {
+    const output = join(dirname(file), filename);
+    await writeFile(output, 'recorded stream');
+    recorded.resolve(output);
+    return output;
+  });
+
+  const watching = watchRooms({ file });
+  try {
+    await Promise.race([watching, pendingPoll.promise]);
+    await setImmediate();
+    pendingPoll = deferred();
+    poll();
+    await Promise.race([watching, pendingPoll.promise]);
+    assert.equal(attempts, 1, 'watch must respect the cooldown');
+    now += 1000;
+    poll();
+    const output = await Promise.race([watching, recorded.promise, sleep(300).then(() => null)]);
+    assert.ok(output, 'watch should recover on the next live poll after cooldown');
+    await access(output);
+  } finally {
+    process.emit('SIGTERM');
+    await watching;
+  }
+});
+
+test('an unrecognized room status does not trigger confirmed-offline handling', async (t) => {
+  let poll;
+  t.mock.method(globalThis, 'setTimeout', (callback) => {
+    poll = callback;
+    return callback;
+  });
+  t.mock.method(globalThis, 'clearTimeout', () => {});
+  const ended = [];
+  const statuses = [2, 0, 4];
+  t.mock.method(DouyinApi.prototype, 'getRoomInfo', async () => ({
+    roomId: '123', status: statuses.shift(), anchorName: 'host', title: 'title', roomData: {},
+  }));
+  const watcher = new RoomWatcher({ onLiveEnd: (roomId) => ended.push(roomId) });
+  t.after(() => watcher.stop());
+  await watcher.watch('123');
+  poll();
+  await watcher.waitForPoll();
+  assert.deepEqual(ended, []);
+  poll();
+  await watcher.waitForPoll();
+  assert.deepEqual(ended, ['123']);
+});
+
+test('batch reports recording failure when the room goes offline before recovery', async (t) => {
+  const file = await configFile(t, {
+    recording: { reconnect: true, maxRetries: 1, retryDelay: 0 },
+  });
+  let detections = 0;
+  t.mock.method(StreamDetector.prototype, 'detectStream', async () => {
+    if (++detections === 2) throw new RoomOfflineError('room went offline');
+    return {
+      mode: 'api', roomId: '123', anchorName: 'host', title: 'title',
+      quality: 'origin', recordUrl: 'https://example.invalid/live.flv',
+    };
+  });
+  let artifact;
+  t.mock.method(FlvRecorder.prototype, 'record', async (_url, filename) => {
+    artifact = join(dirname(file), filename);
+    await writeFile(artifact, 'partial recording');
+    throw new Error('recording interrupted');
+  });
+
+  await assert.rejects(recordWithConfig({ file }), /failed for 1 room/);
+  await access(artifact);
+});
+
+test('batch rejects unknown room status instead of counting it as offline', async (t) => {
+  const file = await configFile(t);
+  t.mock.method(DouyinApi.prototype, 'getRoomInfo', async () => ({ status: 0 }));
+  await assert.rejects(recordWithConfig({ file }), /failed for 1 room/);
+});
+
+test('hybrid uses browser detection when the API cannot classify the room status', async (t) => {
+  t.mock.method(DouyinApi.prototype, 'getRoomInfo', async () => ({ status: 0 }));
+  t.mock.method(BrowserController.prototype, 'launch', async () => {});
+  t.mock.method(BrowserController.prototype, 'navigateToLive', async () => {});
+  t.mock.method(BrowserController.prototype, 'extractPageMetadata', async () => ({
+    anchorName: 'host', title: 'live',
+  }));
+  t.mock.method(BrowserController.prototype, 'waitForStream', async () => [
+    'https://example.invalid/live.flv',
+  ]);
+  const stream = await new StreamDetector({ mode: 'hybrid' }).detectStream('123');
+  assert.equal(stream.mode, 'browser');
+  assert.equal(stream.recordUrl, 'https://example.invalid/live.flv');
+});
+
+test('batch rejects an unsupported output format before resolving the room', async (t) => {
+  const file = await configFile(t, { output: { format: 'mov', segmentEnabled: true } });
+  t.mock.method(DouyinApi.prototype, 'getRoomInfo', async () => ({ status: 4 }));
+  await assert.rejects(recordWithConfig({ file }), /output\.format.*mov/i);
+});
+
+for (const command of ['watch', 'record']) {
+  test(`${command} cancels the room API request on SIGTERM`, async (t) => {
+    const file = await configFile(t);
+    const started = deferred();
+    const request = deferred();
+    const launch = t.mock.method(BrowserController.prototype, 'launch', async () => {
+      throw new Error('cancelled probe must not launch browser');
+    });
+    t.mock.method(axios, 'get', (_url, options) => {
+      options.signal?.addEventListener('abort', () => request.resolve(null), { once: true });
+      started.resolve();
+      return request.promise.then(() => { throw new Error('request cancelled'); });
+    });
+
+    const running = command === 'watch' ? watchRooms({ file }) : recordSingleRoom({ roomIdOrUrl: '123' });
+    try {
+      await started.promise;
+      process.emit('SIGTERM');
+      const finished = await Promise.race([running.then(() => true), sleep(250, false)]);
+      assert.equal(finished, true, 'command still awaited the pending API request');
+      assert.equal(launch.mock.callCount(), 0);
+    } finally {
+      request.resolve(null);
+      await running;
+    }
+  });
+}
+
+test('browser-mode stream detection applies the supplied Cookie before navigation', async (t) => {
+  let cookieParams = [];
+  t.mock.method(puppeteer, 'launch', async () => ({
+    newPage: async () => ({
+      setUserAgent: async () => {},
+      setViewport: async () => {},
+      on: () => {},
+      setRequestInterception: async () => {},
+      evaluateOnNewDocument: async () => {},
+      setCookie: async (...cookies) => { cookieParams = cookies; },
+    }),
+    close: async () => {},
+  }));
+  t.mock.method(BrowserController.prototype, 'navigateToLive', async () => {
+    assert.deepEqual(cookieParams, [
+      { name: 'session', value: 'local-test', domain: '.douyin.com', path: '/' },
+    ]);
+  });
+  t.mock.method(BrowserController.prototype, 'extractPageMetadata', async () => ({
+    anchorName: 'host', title: 'live',
+  }));
+  t.mock.method(BrowserController.prototype, 'waitForStream', async () => [
+    'https://example.invalid/live.flv',
+  ]);
+  const detector = new StreamDetector({ mode: 'browser', cookies: 'session=local-test' });
+  assert.equal((await detector.detectStream('123')).mode, 'browser');
+});
+
+test('reports API access denial as an authentication failure', async (t) => {
+  t.mock.method(axios, 'get', async (_url, options) => {
+    const response = { status: 401, statusText: 'Unauthorized' };
+    if (options.validateStatus?.(response.status)) return response;
+    throw Object.assign(new Error('request not authorized'), { response });
+  });
+  await assert.rejects(new DouyinApi().getRoomInfo('123'), /API 请求被拒绝/);
+});
+
+test('stopping a browser probe closes its active navigation', async (t) => {
+  const started = deferred();
+  const navigation = deferred();
+  const closed = deferred();
+  const close = t.mock.fn(async () => {
+    navigation.resolve(null);
+    closed.resolve();
+  });
+  const launch = t.mock.method(puppeteer, 'launch', async () => ({
+    newPage: async () => ({
+      setUserAgent: async () => {},
+      setViewport: async () => {},
+      on: () => {},
+      setRequestInterception: async () => {},
+      evaluateOnNewDocument: async () => {},
+      goto: () => {
+        started.resolve();
+        return navigation.promise;
+      },
+    }),
+    close,
+  }));
+
+  const controller = new AbortController();
+  const detecting = new StreamDetector({ mode: 'browser' }).detectStream('123', controller.signal);
+  try {
+    await started.promise;
+    controller.abort();
+    await assert.rejects(detecting, { name: 'AbortError' });
+    await closed.promise;
+    assert.equal(close.mock.callCount(), 1);
+    assert.equal(launch.mock.calls[0].arguments[0].handleSIGINT, false);
+    assert.equal(launch.mock.calls[0].arguments[0].handleSIGTERM, false);
+  } finally {
+    navigation.resolve(null);
+    await detecting.catch(() => {});
+  }
+});
+
+test('a null API proxy opts out of environment proxies', async (t) => {
+  t.mock.method(axios, 'get', async (_url, options) => {
+    if (options.proxy !== false) throw new Error('unreachable environment proxy');
+    return {
+      status: 200,
+      data: { data: { data: [{ status: 4 }] } },
+    };
+  });
+  const result = await new DouyinApi({ proxy: null }).getRoomInfo('123');
+  assert.equal(result.status, 4);
 });

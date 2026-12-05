@@ -1,12 +1,16 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import puppeteer, { Browser, Page, PuppeteerLaunchOptions } from 'puppeteer';
 import { DEFAULT_BROWSER_USER_AGENT, DOUYIN_LIVE_BASE_URL } from '../constants.js';
 import { StreamCollector } from './streamCollector.js';
 import { matchesStreamPattern } from '../utils/urlFilter.js';
 import { extractMetadata, PageMetadata } from '../utils/metadataExtractor.js';
+import { douyinPageCookies } from '../utils/cookies.js';
+import { Logger } from '../utils/logger.js';
 
 export interface BrowserControllerOptions {
   headless?: boolean;
   userAgent?: string;
+  cookies?: string;
   onStreamDetected?: (type: string, url: string) => void;
 }
 
@@ -17,6 +21,8 @@ export interface BrowserControllerOptions {
 export class BrowserController {
   private browser: Browser | null = null;
   private page: Page | null = null;
+  private closing?: Promise<void>;
+  private readonly cookies?: string;
   private requestUrls: Set<string> = new Set();
   private streamCollector: StreamCollector;
   private userAgent: string;
@@ -24,6 +30,7 @@ export class BrowserController {
 
   constructor(options: BrowserControllerOptions = {}) {
     this.userAgent = options.userAgent || DEFAULT_BROWSER_USER_AGENT;
+    this.cookies = options.cookies;
     this.headless = options.headless !== undefined ? options.headless : false;
     this.streamCollector = new StreamCollector(options.onStreamDetected);
   }
@@ -32,9 +39,13 @@ export class BrowserController {
    * 启动浏览器
    * 参考 xhs-mcp 项目的 M1 Mac 优化配置
    */
-  async launch(): Promise<void> {
+  async launch(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const launchOptions: PuppeteerLaunchOptions = {
       headless: this.headless,
+      // Recording commands handle these signals and close the probe through its AbortSignal.
+      handleSIGINT: signal === undefined,
+      handleSIGTERM: signal === undefined,
       args: [
         '--no-sandbox',
         '--disable-setuid-sandbox',
@@ -51,6 +62,7 @@ export class BrowserController {
     };
 
     this.browser = await puppeteer.launch(launchOptions);
+    this.closing = undefined;
     this.page = await this.browser.newPage();
 
     // 设置 User Agent
@@ -59,8 +71,11 @@ export class BrowserController {
     // 设置视口大小
     await this.page.setViewport({ width: 1920, height: 1080 });
 
+    const cookieParams = douyinPageCookies(this.cookies);
+    if (cookieParams.length) await this.page.setCookie(...cookieParams);
+
     // 拦截网络请求
-    this.setupRequestInterceptor();
+    await this.setupRequestInterceptor();
 
     // 监听 WebSocket 连接
     this.setupWebSocketListener();
@@ -72,13 +87,10 @@ export class BrowserController {
   /**
    * 设置请求拦截器
    */
-  private setupRequestInterceptor(): void {
+  private async setupRequestInterceptor(): Promise<void> {
     if (!this.page) {
       throw new Error('Page not initialized');
     }
-
-    // 启用请求拦截
-    void this.page.setRequestInterception(true);
 
     this.page.on('request', (request) => {
       const url = request.url();
@@ -89,7 +101,9 @@ export class BrowserController {
       this.streamCollector.addFromRequest(url, resourceType);
 
       // 继续请求
-      void request.continue();
+      void request.continue().catch((error: unknown) => {
+        if (!this.closing) Logger.verbose(`[Browser] Could not continue request: ${String(error)}`);
+      });
     });
 
     // 监听响应，获取实际的流 URL
@@ -101,12 +115,14 @@ export class BrowserController {
       // Use stream collector to handle response stream detection
       this.streamCollector.addFromResponse(url, contentType);
     });
+    await this.page.setRequestInterception(true);
   }
 
   /**
    * 访问直播页面
    */
-  async navigateToLive(roomId: string): Promise<void> {
+  async navigateToLive(roomId: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     if (!this.page) {
       throw new Error('Page not initialized');
     }
@@ -121,6 +137,7 @@ export class BrowserController {
       });
       console.log(`[Browser] Page loaded successfully`);
     } catch (error: any) {
+      signal?.throwIfAborted();
       // Ignore navigation timeout if streams capture is working or page is partially loaded
       if (error.message.includes('timeout')) {
         console.warn(`[Browser] Navigation timed out, but proceeding...`);
@@ -131,16 +148,17 @@ export class BrowserController {
     }
 
     // 等待页面加载和流检测（Puppeteer 使用标准 setTimeout）
-    await new Promise((resolve) => setTimeout(resolve, 5000));
+    await delay(5000, undefined, { signal });
 
     // 尝试关闭可能的弹窗
     try {
       const closeButton = await this.page.$('.close, .modal-close, [aria-label="关闭"]');
       if (closeButton) {
         await closeButton.click();
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await delay(1000, undefined, { signal });
       }
     } catch {
+      signal?.throwIfAborted();
       // 忽略弹窗关闭错误
     }
 
@@ -273,13 +291,14 @@ export class BrowserController {
   /**
    * 等待流被检测到
    */
-  async waitForStream(timeout: number = 60000): Promise<string[]> {
+  async waitForStream(timeout: number = 60000, signal?: AbortSignal): Promise<string[]> {
+    signal?.throwIfAborted();
     const startTime = Date.now();
     // 等待任何类型的流被检测到
     while (!this.streamCollector.hasUrls() && Date.now() - startTime < timeout) {
       // 定期尝试从注入的脚本中提取流 URL
       await this.extractDetectedStreamUrl();
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await delay(1000, undefined, { signal });
     }
 
     if (!this.streamCollector.hasUrls()) {
@@ -510,9 +529,11 @@ export class BrowserController {
    */
   async close(): Promise<void> {
     if (this.browser) {
-      await this.browser.close();
+      const browser = this.browser;
       this.browser = null;
       this.page = null;
+      this.closing = browser.close();
     }
+    await this.closing;
   }
 }

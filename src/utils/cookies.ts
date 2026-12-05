@@ -30,3 +30,14 @@ export function parseCookieHeader(header: string): CookiePair[] {
   }
   return pairs;
 }
+
+export function douyinPageCookies(header?: string) {
+  return header
+    ? parseCookieHeader(header).map(({ name, value }) => ({
+        name,
+        value,
+        domain: '.douyin.com',
+        path: '/',
+      }))
+    : [];
+}

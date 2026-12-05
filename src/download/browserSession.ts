@@ -1,5 +1,5 @@
 import puppeteer, { type Browser, type Page, type PuppeteerLaunchOptions } from 'puppeteer';
-import { parseCookieHeader } from '../utils/cookies.js';
+import { douyinPageCookies } from '../utils/cookies.js';
 
 export interface BrowserSessionOptions {
   headless: boolean;
@@ -42,16 +42,8 @@ export async function openBrowserSession({
     await page.setUserAgent(userAgent);
     await page.setViewport({ width: 1920, height: 1080 });
 
-    // 注入 Cookie（若提供），使受限/需登录的视频也能拿到 detail 响应
-    if (cookies) {
-      const cookieParams = parseCookieHeader(cookies).map((pair) => ({
-        name: pair.name,
-        value: pair.value,
-        domain: '.douyin.com',
-        path: '/',
-      }));
-      if (cookieParams.length) await page.setCookie(...cookieParams);
-    }
+    const cookieParams = douyinPageCookies(cookies);
+    if (cookieParams.length) await page.setCookie(...cookieParams);
 
     return { browser, page };
   } catch (error) {

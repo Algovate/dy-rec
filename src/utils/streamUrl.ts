@@ -42,10 +42,14 @@ export function isStreamUrl(url: string): boolean {
  * Validate stream URL connectivity
  * Uses HEAD request; treats 200 and 405 as valid (CDN doesn't support HEAD but resource exists)
  */
-export async function validateStreamUrl(url: string): Promise<{ valid: boolean; status: number }> {
+export async function validateStreamUrl(
+  url: string,
+  signal?: AbortSignal
+): Promise<{ valid: boolean; status: number }> {
   try {
     const response = await axios.head(url, {
       timeout: 5000,
+      signal,
       validateStatus: () => true,
     });
     const status = response.status;
@@ -53,6 +57,7 @@ export async function validateStreamUrl(url: string): Promise<{ valid: boolean; 
     const valid = status === 200 || status === 405;
     return { valid, status };
   } catch {
+    signal?.throwIfAborted();
     return { valid: false, status: 0 };
   }
 }

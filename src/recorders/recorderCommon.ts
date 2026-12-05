@@ -1,7 +1,7 @@
-import { FfmpegCommand } from 'fluent-ffmpeg';
+import type { FfmpegCommand } from 'fluent-ffmpeg';
 import * as path from 'path';
 import { FFMPEG_TIMEOUT, FFMPEG_RW_TIMEOUT } from '../constants.js';
-import { ProgressInfo, RecordingOptions, OutputFormat } from './flvRecorder.js';
+import type { ProgressInfo, RecordingOptions, OutputFormat } from './baseRecorder.js';
 
 export interface FfmpegProgress {
   timemark: string;
@@ -22,16 +22,22 @@ export const DOUYIN_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 export const DOUYIN_REFERER = 'https://live.douyin.com/';
 
-/**
- * Common FFmpeg input options for stream recording
- * @param cookies - Optional cookies to include in headers
- */
-export function getStreamInputOptions(cookies?: string): string[] {
+function getHttpInputOptions(cookies?: string): string[] {
   const options = ['-user_agent', DOUYIN_USER_AGENT, '-referer', DOUYIN_REFERER];
 
   if (cookies) {
     options.push('-headers', `Cookie: ${cookies}\r\n`);
   }
+
+  return options;
+}
+
+/**
+ * Common FFmpeg input options for stream recording
+ * @param cookies - Optional cookies to include in headers
+ */
+export function getStreamInputOptions(cookies?: string): string[] {
+  const options = getHttpInputOptions(cookies);
 
   options.push('-rw_timeout', FFMPEG_RW_TIMEOUT.toString(), '-timeout', FFMPEG_TIMEOUT.toString());
 
@@ -43,11 +49,7 @@ export function getStreamInputOptions(cookies?: string): string[] {
  * @param cookies - Optional cookies to include in headers
  */
 export function getHlsInputOptions(cookies?: string): string[] {
-  const options = ['-user_agent', DOUYIN_USER_AGENT, '-referer', DOUYIN_REFERER];
-
-  if (cookies) {
-    options.push('-headers', `Cookie: ${cookies}\r\n`);
-  }
+  const options = getHttpInputOptions(cookies);
 
   // HLS playlists and segments normally reach EOF as the demuxer advances.
   options.push(

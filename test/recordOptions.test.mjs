@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -122,7 +122,7 @@ test(
       await t.test(`segments with ${format} and stops at the recording limit`, async () => {
         const output = path.join(tempDir, format);
         await mkdir(output);
-        await recordSingleRoom({
+        const result = await recordSingleRoom({
           roomIdOrUrl: '123456',
           output,
           format,
@@ -134,6 +134,10 @@ test(
         const extension = format === 'ts' ? 'ts' : 'mp4';
         const files = (await readdir(output)).sort();
         assert.equal(files.length, 2);
+        assert.deepEqual(result.artifacts, files.map((file) => ({
+          path: path.join(output, file),
+          status: 'completed',
+        })));
         for (const [index, file] of files.entries()) {
           assert.ok(file.endsWith(`_00${index}.${extension}`));
           const filePath = path.join(output, file);
@@ -238,3 +242,39 @@ function assertDuration(info, seconds) {
   const recorded = Number(info.duration);
   assert.ok(Math.abs(recorded - seconds) < 0.3, `Expected about ${seconds}s, got ${recorded}s`);
 }
+
+test('single-room recovery re-resolves the stream and uses the remaining duration', async (t) => {
+  const output = await mkdtemp(path.join(tmpdir(), 'dy-rec-session-'));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const URLs = ['https://example.invalid/expired.flv', 'https://example.invalid/fresh.flv'];
+  let detected = 0;
+  let elapsed = 0;
+  t.mock.method(Date, 'now', () => 10_000 + elapsed);
+  t.mock.method(StreamDetector.prototype, 'detectStream', async () => ({
+    mode: 'api', roomId: '123', anchorName: 'host', title: 'test', quality: 'origin',
+    recordUrl: URLs[detected++],
+  }));
+  const attempts = [];
+  t.mock.method(FlvRecorder.prototype, 'record', async (url, filename, { duration }) => {
+    const file = path.join(output, filename);
+    await writeFile(file, 'recorded stream');
+    attempts.push({ url, file, duration });
+    if (url === URLs[0]) {
+      elapsed = 2_000;
+      throw new Error('stream expired');
+    }
+    return file;
+  });
+
+  const result = await recordSingleRoom({
+    roomIdOrUrl: '123', output, duration: 5, maxRetries: 1, retryDelay: 0,
+  });
+  assert.deepEqual(attempts.map(({ url, duration }) => [url, duration]), [
+    [URLs[0], 5], [URLs[1], 3],
+  ]);
+  assert.notEqual(attempts[0].file, attempts[1].file);
+  assert.deepEqual(result.artifacts, [
+    { path: attempts[0].file, status: 'partial' },
+    { path: attempts[1].file, status: 'completed' },
+  ]);
+});

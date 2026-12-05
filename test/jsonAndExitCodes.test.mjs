@@ -115,6 +115,7 @@ test('batch returns a summary when everything succeeds', async (t) => {
     videoUrl: 'media',
     quality: 'origin',
     verified: true,
+    artifactVerified: false,
   }));
 
   const summary = await downloadMany({
@@ -123,6 +124,11 @@ test('batch returns a summary when everything succeeds', async (t) => {
     quiet: true,
   });
 
+  assert.equal(summary.results[0].verified, true);
+  assert.equal(summary.results[0].artifactVerified, false);
+  const metadata = JSON.parse(await readFile(summary.results[0].outputPath + '.json', 'utf8'));
+  assert.equal(metadata.verified, true);
+  assert.equal(metadata.artifactVerified, false);
   assert.deepEqual(
     { total: summary.total, succeeded: summary.succeeded, failed: summary.failed },
     { total: 2, succeeded: 2, failed: 0 }
@@ -202,4 +208,11 @@ test('reports a download argument error when there are no targets', () => {
   assert.deepEqual(summary.results, []);
   assert.equal(summary.code, 'INVALID_INPUT');
   assert.match(summary.error, /--file/);
+});
+
+test('reports malformed video URLs as invalid in JSON mode before browser startup', () => {
+  const { stdout, status } = runJsonDownload('--retries', '0', 'not-a-url');
+  const summary = JSON.parse(stdout);
+  assert.equal(status, 2, JSON.stringify(summary));
+  assert.equal(summary.results[0].code, 'INVALID_INPUT');
 });

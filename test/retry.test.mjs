@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { VideoDownloader } from '../dist/download/videoDownloader.js';
-import { ffmpegBinary } from '../dist/utils/binaries.js';
+import { ffmpegBinary, ffprobeBinary } from '../dist/utils/binaries.js';
 import { AppError } from '../dist/utils/errors.js';
 
 async function fixture(t, handler) {
@@ -65,7 +65,7 @@ test(
   'retries transient audio failures without requesting the completed video again',
   {
     timeout: 10000,
-    skip: spawnSync(ffmpegBinary(), ['-version']).status !== 0 && 'FFmpeg is required',
+    skip: ![ffmpegBinary(), ffprobeBinary()].every((tool) => spawnSync(tool, ['-version']).status === 0) && 'FFmpeg and ffprobe are required',
   },
   async (t) => {
     const requests = [];
@@ -98,11 +98,13 @@ test(
       audioUrl: url + '/audio',
       finalUrl: pageUrl,
       verified: true,
+      expectedTracks: { hasAudio: true, duration: 1 },
     }));
 
     const output = join(directory, 'clip.mp4');
     const result = await downloader.download(url + '/page', output);
     assert.equal(result.success, true, result.error);
+    assert.equal(result.artifactVerified, true);
     assert.ok((await readFile(output)).length > 0);
     assert.deepEqual(requests, ['/video', '/audio', '/audio']);
   }
@@ -161,19 +163,88 @@ test('does not retry deterministic capture errors', async (t) => {
   assert.equal(capture.mock.callCount(), 1, '确定性错误不应重试');
 });
 
-test('resumes a partial transfer when the server supports range', async (t) => {
-  let rangeHeader;
-  const { directory, url } = await fixture(t, (request, response) => {
-    rangeHeader = request.headers.range;
-    response.writeHead(206, { 'content-length': 5 }).end('world');
+for (const scenario of ['matching', 'wrong offset', 'missing range', 'changed ETag', 'no ETag', 'full response', '416']) {
+  test(`handles a partial transfer with ${scenario}`, { timeout: 5000 }, async (t) => {
+    const requests = [];
+    const { directory, url } = await fixture(t, (request, response) => {
+      const range = request.headers.range;
+      requests.push([range, request.headers['if-range']]);
+      if (requests.length === 1) {
+        response.writeHead(200, {
+          'Content-Length': 10,
+          ...(scenario === 'no ETag' ? {} : { ETag: '"old"' }),
+        });
+        response.write('hello', () => setTimeout(() => response.destroy(), 25));
+      } else if (range && scenario !== 'full response') {
+        if (scenario === '416') {
+          response.writeHead(416, { 'Content-Range': 'bytes */10' }).end();
+          return;
+        }
+        response.writeHead(206, {
+          ...(scenario === 'missing range' ? {} : {
+            'Content-Range': scenario === 'wrong offset' ? 'bytes 0-4/10' : 'bytes 5-9/10',
+          }),
+          'Content-Length': 5,
+          ETag: scenario === 'changed ETag' ? '"new"' : '"old"',
+        }).end(scenario === 'matching' ? 'world' : 'wrong');
+      } else {
+        response.writeHead(200, { 'Content-Length': 10, ETag: '"new"' }).end('helloagain');
+      }
+    });
+    stubCapture(t, url + '/media');
+    const output = join(directory, 'clip.mp4');
+    const result = await new VideoDownloader({ retries: 1, timeout: 2000 }).download(url, output);
+    assert.equal(result.success, true, result.error);
+    assert.equal(await readFile(output, 'utf8'), scenario === 'matching' ? 'helloworld' : 'helloagain');
+    const full = [undefined, undefined];
+    const resume = ['bytes=5-', '"old"'];
+    assert.deepEqual(requests, scenario === 'matching' || scenario === 'full response' ? [full, resume]
+      : scenario === 'no ETag' ? [full, full] : [full, resume, full]);
   });
+}
 
-  const file = join(directory, 'part.mp4');
-  await writeFile(file, 'hello');
+test('a corrupt final download leaves an existing destination intact', {
+  skip: spawnSync(ffprobeBinary(), ['-version']).status !== 0 && 'ffprobe is required',
+}, async (t) => {
+  const { directory, url } = await fixture(t, (_request, response) => {
+    response.end('the server returned a non-media response');
+  });
+  const downloader = new VideoDownloader({ overwrite: true });
+  t.mock.method(downloader, 'captureVideoUrl', async () => ({
+    videoId: '123',
+    videoUrl: url,
+    finalUrl: url,
+    verified: true,
+    expectedTracks: { hasAudio: true, duration: 1 },
+  }));
+  const output = join(directory, 'clip.mp4');
+  await writeFile(output, 'previous download');
+  const result = await downloader.download(url, output);
+  assert.equal(result.success, false);
+  assert.equal(result.artifactVerified, false);
+  assert.equal(await readFile(output, 'utf8'), 'previous download');
+});
 
-  const downloader = new VideoDownloader({ timeout: 5000 });
-  await downloader.downloadFile(url + '/media', file);
+test('cleanup errors preserve the outcome of a published or failed transfer', async (t) => {
+  const { directory, url } = await fixture(t, (request, response) => {
+    if (request.url === '/missing') response.writeHead(404).end();
+    else response.end('complete download');
+  });
+  const remove = fs.rm;
+  t.mock.method(fs, 'rm', (file, options) => {
+    if (file.startsWith(join(directory, '.dy-rec-'))) throw new Error('temporary cleanup failed');
+    return remove(file, options);
+  });
+  t.mock.method(VideoDownloader.prototype, 'captureVideoUrl', async (pageUrl) => ({
+    videoId: '123', videoUrl: pageUrl, finalUrl: pageUrl, verified: true,
+  }));
 
-  assert.equal(rangeHeader, 'bytes=5-');
-  assert.equal(await readFile(file, 'utf8'), 'helloworld');
+  const outputPath = join(directory, 'clip.mp4');
+  const downloader = new VideoDownloader();
+  const result = await downloader.download(url + '/media', outputPath);
+  assert.equal(result.success, true, result.error);
+  assert.equal(await readFile(outputPath, 'utf8'), 'complete download');
+  const failed = await downloader.download(url + '/missing', join(directory, 'missing.mp4'));
+  assert.equal(failed.success, false);
+  assert.match(failed.error, /404/);
 });

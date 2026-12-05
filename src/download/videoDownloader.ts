@@ -16,11 +16,11 @@ import {
   type DownloadErrorCode,
 } from '../utils/errors.js';
 import { hasBinary, ffmpegBinary, missingBinaryError } from '../utils/binaries.js';
-import { muxMedia, resolveMediaSources, type MediaSources } from './douyinMedia.js';
+import { muxMedia, resolveMediaSources, verifyArtifact, type MediaSources } from './douyinMedia.js';
 import { loadVideoDetails } from './douyinVideoDetails.js';
 import { extractVideoMetadata, type VideoMetadata } from './metadata.js';
 import { withRetry } from './retry.js';
-import { downloadFile as transferFile } from './transfer.js';
+import { downloadFile as transferFile, type TransferState } from './transfer.js';
 import { closeBrowser, openBrowserSession } from './browserSession.js';
 
 export type { VideoMetadata } from './metadata.js';
@@ -52,11 +52,21 @@ export interface DownloadResult {
   finalUrl: string;
   videoUrl: string;
   quality: Quality;
-  /** 是否经过 ffprobe 校验（缺少 FFmpeg 时为 false） */
+  /** 是否已用 ffprobe 检查源流 */
   verified: boolean;
+  artifactVerified: boolean;
   metadata?: VideoMetadata;
   error?: string;
   errorCode?: DownloadErrorCode;
+}
+
+function isHttpUrl(input: string): boolean {
+  try {
+    const { protocol } = new URL(input);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function outputExistsError(outputPath: string, cause?: unknown): Error {
@@ -107,6 +117,7 @@ export class VideoDownloader {
     let videoUrl = '';
     let metadata: VideoMetadata | undefined;
     let verified = false;
+    let artifactVerified = false;
 
     try {
       if (typeof destination === 'string') await this.checkOutputPath(outputPath);
@@ -125,7 +136,7 @@ export class VideoDownloader {
 
       if (!verified) {
         Logger.warn(
-          '[VideoDownloader] 未安装 FFmpeg，已跳过音画校验（该视频未声明独立音轨）。如需校验请安装 FFmpeg。'
+          '[VideoDownloader] 未找到 ffprobe，已跳过源流和成品检查（该视频未声明独立音轨）。'
         );
       }
 
@@ -150,9 +161,18 @@ export class VideoDownloader {
       let fileSize: number;
       try {
         Logger.verbose('[VideoDownloader] 正在下载视频...');
-        fileSize = await this.saveVideo(captureResult, outputPath, temporaryDir);
+        const completedPath = await this.saveVideo(captureResult, temporaryDir);
+        if (captureResult.expectedTracks) {
+          await verifyArtifact(completedPath, captureResult.expectedTracks, this.timeout);
+          artifactVerified = true;
+        }
+        fileSize = await this.publishVideo(completedPath, outputPath);
       } finally {
-        await fs.promises.rm(temporaryDir, { recursive: true, force: true });
+        try {
+          await fs.promises.rm(temporaryDir, { recursive: true, force: true });
+        } catch (error) {
+          Logger.warn(`[VideoDownloader] 清理临时目录失败: ${getErrorMessage(error)}`);
+        }
       }
 
       Logger.verbose(`[VideoDownloader] 下载完成: ${outputPath}`);
@@ -168,6 +188,7 @@ export class VideoDownloader {
         videoUrl,
         quality: this.quality,
         verified,
+        artifactVerified,
         metadata,
       };
     } catch (error) {
@@ -182,6 +203,7 @@ export class VideoDownloader {
         videoUrl,
         quality: this.quality,
         verified,
+        artifactVerified,
         metadata,
         error: getErrorMessage(error),
         errorCode,
@@ -195,6 +217,10 @@ export class VideoDownloader {
    * 使用浏览器捕获视频真实 URL 和元数据
    */
   private async captureVideoUrl(pageUrl: string): Promise<CapturedVideo> {
+    if (!isHttpUrl(pageUrl)) {
+      throw new AppError('视频链接必须为有效的 HTTP 或 HTTPS URL', 'INVALID_INPUT');
+    }
+
     const { browser, page } = await openBrowserSession({
       headless: this.headless,
       userAgent: this.userAgent,
@@ -206,6 +232,7 @@ export class VideoDownloader {
       const details = await loadVideoDetails(page, pageUrl, this.timeout);
       const media = await resolveMediaSources(details, this.userAgent, this.timeout, {
         quality: this.quality,
+        cookies: this.cookies,
       });
       return {
         ...media,
@@ -229,16 +256,14 @@ export class VideoDownloader {
     throw outputExistsError(outputPath);
   }
 
-  private async saveVideo(
-    video: MediaSources,
-    outputPath: string,
-    temporaryDir: string
-  ): Promise<number> {
-    const completedTracks = new Set<string>();
+  private async saveVideo(video: MediaSources, temporaryDir: string): Promise<string> {
+    const transfers = new Map<string, { resume: TransferState; complete?: boolean }>();
     const downloadTrack = async (url: string, trackPath: string): Promise<void> => {
-      if (completedTracks.has(trackPath)) return;
-      await this.downloadFile(url, trackPath);
-      completedTracks.add(trackPath);
+      const track = transfers.get(trackPath) ?? { resume: {} };
+      if (track.complete) return;
+      transfers.set(trackPath, track);
+      await this.downloadFile(url, trackPath, track.resume);
+      track.complete = true;
     };
 
     return withRetry(
@@ -256,7 +281,7 @@ export class VideoDownloader {
           await muxMedia(videoPath, audioPath, completedPath);
         }
 
-        return this.publishVideo(completedPath, outputPath);
+        return completedPath;
       },
       { attempts: this.retries, phase: 'transfer' }
     );
@@ -283,10 +308,11 @@ export class VideoDownloader {
   /**
    * 下载单个媒体文件（保留为方法以便测试替换）
    */
-  private async downloadFile(url: string, outputPath: string): Promise<void> {
+  private async downloadFile(url: string, outputPath: string, state: TransferState): Promise<void> {
     await transferFile({
       url,
       outputPath,
+      state,
       userAgent: this.userAgent,
       timeout: this.timeout,
       cookies: this.cookies,

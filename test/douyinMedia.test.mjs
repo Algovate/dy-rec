@@ -71,10 +71,28 @@ test('selects declared tracks and distinguishes media failures', async (t) => {
     fixtures.set('/' + name, await readFile(path));
   }
 
+  const redirectedCookies = [];
+  const redirected = createServer((request, response) => {
+    redirectedCookies.push(request.headers.cookie);
+    response.end(fixtures.get('/combined.mp4'));
+  });
+  redirected.listen(0, '127.0.0.1');
+  t.after(() => redirected.close());
+  await once(redirected, 'listening');
   const server = createServer(async (request, response) => {
+    if (request.url === '/redirect') {
+      response.writeHead(302, {
+        Location: `http://127.0.0.1:${redirected.address().port}/combined.mp4`,
+      }).end();
+      return;
+    }
     const fixture = fixtures.get(request.url);
     if (!fixture) {
       response.writeHead(404).end();
+      return;
+    }
+    if (request.url === '/combined.mp4' && request.headers.cookie !== 'session=local-test') {
+      response.writeHead(403).end();
       return;
     }
     if (request.url === '/audio.m4a') await delay(50);
@@ -93,27 +111,39 @@ test('selects declared tracks and distinguishes media failures', async (t) => {
     audioUrls: [],
     hasSeparateAudio: false,
   };
-  const resolve = (changes) => resolveMediaSources({ ...details, ...changes }, 'test', 5000);
+  const resolve = (changes, options) =>
+    resolveMediaSources({ ...details, ...changes }, 'test', 5000, options);
 
-  assert.deepEqual(await resolve({}), { videoUrl, verified: true });
+  const combined = { tracks: [{ url: url('combined.mp4') }] };
+  await assert.rejects(resolve(combined), /读取抖音媒体流失败/);
+  assert.equal((await resolve(combined, { cookies: 'session=local-test' })).verified, true);
+  const redirectedMedia = await resolve(
+    { tracks: [{ url: url('redirect') }] },
+    { cookies: 'session=local-test' }
+  );
+  assert.equal(redirectedMedia.verified, true);
+  assert.deepEqual(redirectedCookies, [undefined]);
+
+  assert.deepEqual(await resolve({}), { videoUrl, verified: true, expectedTracks: { hasAudio: false, duration: 2 } });
   assert.deepEqual(
     await resolve({
       audioUrls: [url('short.m4a'), audioUrl],
       hasSeparateAudio: true,
     }),
-    { videoUrl, audioUrl, verified: true }
+    { videoUrl, audioUrl, verified: true, expectedTracks: { hasAudio: true, duration: 2 } }
   );
   assert.deepEqual(await resolve({ tracks: [{ url: videoUrl }, { url: url('404') }] }), {
     videoUrl,
     verified: true,
+    expectedTracks: { hasAudio: false, duration: 2 },
   });
   assert.deepEqual(
     await resolve({
       tracks: [{ url: videoUrl }, { url: url('combined.mp4') }],
       audioUrls: [url('404')],
       hasSeparateAudio: true,
-    }),
-    { videoUrl: url('combined.mp4'), verified: true }
+    }, { cookies: 'session=local-test' }),
+    { videoUrl: url('combined.mp4'), verified: true, expectedTracks: { hasAudio: true, duration: 2 } }
   );
   await assert.rejects(
     resolve({ audioUrls: [url('short.m4a')], hasSeparateAudio: true }),

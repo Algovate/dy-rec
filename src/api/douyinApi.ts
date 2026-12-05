@@ -1,6 +1,11 @@
 import axios, { AxiosProxyConfig } from 'axios';
 import { abSign } from './abSign.js';
-import { DEFAULT_USER_AGENT, DOUYIN_LIVE_BASE_URL, ROOM_STATUS_LIVE } from '../constants.js';
+import {
+  DEFAULT_USER_AGENT,
+  DOUYIN_LIVE_BASE_URL,
+  ROOM_STATUS_LIVE,
+  ROOM_STATUS_OFFLINE,
+} from '../constants.js';
 import { extractRoomId } from '../utils/roomId.js';
 import { toHttps } from '../utils/streamUrl.js';
 
@@ -44,12 +49,12 @@ export type VideoQuality = 'origin' | 'uhd' | 'hd' | 'sd' | 'ld';
  */
 export class DouyinApi {
   private cookies: string;
-  private proxy: AxiosProxyConfig | null;
+  private proxy?: AxiosProxyConfig | null;
   private userAgent: string;
 
   constructor(options: DouyinApiOptions = {}) {
     this.cookies = options.cookies || '';
-    this.proxy = options.proxy || null;
+    this.proxy = options.proxy;
     this.userAgent = options.userAgent || DEFAULT_USER_AGENT;
   }
 
@@ -84,7 +89,8 @@ export class DouyinApi {
    * @param roomId - 房间 ID
    * @returns 直播间数据
    */
-  async getRoomInfo(roomId: string): Promise<RoomInfo> {
+  async getRoomInfo(roomId: string, signal?: AbortSignal): Promise<RoomInfo> {
+    signal?.throwIfAborted();
     const params = {
       aid: '6383',
       app_name: 'douyin_web',
@@ -110,9 +116,9 @@ export class DouyinApi {
     try {
       const response = await axios.get(apiUrl, {
         headers: this.getHeaders(),
-        proxy: this.proxy || undefined,
+        proxy: this.proxy === null ? false : this.proxy,
         timeout: 10000,
-        validateStatus: (status) => status < 500, // 接受 4xx 状态码
+        signal,
       });
 
       if (response.status !== 200) {
@@ -145,6 +151,7 @@ export class DouyinApi {
         roomData,
       };
     } catch (error: any) {
+      signal?.throwIfAborted();
       if (error.response) {
         // API 返回了错误响应
         if (error.response.status === 403 || error.response.status === 401) {
@@ -166,11 +173,15 @@ export class DouyinApi {
    * @returns 流 URL 信息
    */
   async getStreamUrls(roomInfo: RoomInfo, quality: VideoQuality = 'origin'): Promise<StreamInfo> {
-    if (roomInfo.status !== ROOM_STATUS_LIVE) {
+    if (roomInfo.status === ROOM_STATUS_OFFLINE) {
       return {
         isLive: false,
         message: '直播间未开播',
       };
+    }
+
+    if (roomInfo.status !== ROOM_STATUS_LIVE) {
+      throw new Error(`无法确认直播间状态: ${roomInfo.status}`);
     }
 
     if (!roomInfo.streamUrl) {
@@ -231,9 +242,13 @@ export class DouyinApi {
    * @param quality - 画质
    * @returns 流 URL 信息
    */
-  async getStreamUrl(url: string, quality: VideoQuality = 'origin'): Promise<StreamInfo> {
+  async getStreamUrl(
+    url: string,
+    quality: VideoQuality = 'origin',
+    signal?: AbortSignal
+  ): Promise<StreamInfo> {
     const roomId = extractRoomId(url);
-    const roomInfo = await this.getRoomInfo(roomId);
+    const roomInfo = await this.getRoomInfo(roomId, signal);
     return await this.getStreamUrls(roomInfo, quality);
   }
 }

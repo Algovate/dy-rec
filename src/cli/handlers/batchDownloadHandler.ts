@@ -16,6 +16,8 @@ export interface BatchItemResult {
   success: boolean;
   outputPath?: string;
   videoId?: string;
+  verified?: boolean;
+  artifactVerified?: boolean;
   error?: string;
   code?: DownloadErrorCode;
 }
@@ -100,6 +102,8 @@ export async function downloadMany(options: BatchDownloadOptions): Promise<Batch
               success: true,
               outputPath: result.outputPath,
               videoId: result.videoId,
+              verified: result.verified,
+              artifactVerified: result.artifactVerified,
             };
           } catch (error) {
             const message = getErrorMessage(error);

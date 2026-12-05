@@ -38,6 +38,7 @@ export class StreamDetector {
   private mode: DetectionMode;
   private quality: VideoQuality;
   private headless: boolean;
+  private readonly cookies?: string;
   private apiClient: DouyinApi;
   private browserController: BrowserController | null = null;
 
@@ -45,6 +46,7 @@ export class StreamDetector {
     this.mode = options.mode || 'hybrid'; // 'api' | 'browser' | 'hybrid'
     this.quality = options.quality || 'origin';
     this.headless = options.headless ?? true;
+    this.cookies = options.cookies;
     const apiOptions: DouyinApiOptions = {
       cookies: options.cookies,
       proxy: options.proxy,
@@ -57,7 +59,8 @@ export class StreamDetector {
    * @param roomIdOrUrl - 房间 ID 或 URL
    * @returns 流信息
    */
-  async detectStream(roomIdOrUrl: string): Promise<DetectedStreamInfo> {
+  async detectStream(roomIdOrUrl: string, signal?: AbortSignal): Promise<DetectedStreamInfo> {
+    signal?.throwIfAborted();
     const roomId = extractRoomId(roomIdOrUrl);
     Logger.verbose(
       chalk.cyan(`[Stream Detector] 开始检测流，房间 ID: ${roomId}, 模式: ${this.mode}`)
@@ -65,16 +68,17 @@ export class StreamDetector {
 
     if (this.mode === 'browser') {
       Logger.verbose(chalk.blue('[Stream Detector] 使用浏览器模式...'));
-      return await this.detectByBrowser(roomIdOrUrl);
+      return await this.detectByBrowser(roomIdOrUrl, signal);
     }
 
     if (this.mode === 'api') {
       try {
         Logger.verbose(chalk.blue('[Stream Detector] 使用 API 模式...'));
-        const result = await this.detectByApi(roomIdOrUrl);
+        const result = await this.detectByApi(roomIdOrUrl, signal);
         Logger.verbose(chalk.green(`[Stream Detector] API 模式成功: ${result.recordUrl}`));
         return result;
       } catch (error: any) {
+        signal?.throwIfAborted();
         if (error instanceof RoomOfflineError) throw error;
         Logger.error(
           chalk.red(
@@ -88,19 +92,21 @@ export class StreamDetector {
     // 混合模式：优先 API，失败时回退浏览器
     try {
       Logger.verbose(chalk.blue('[Stream Detector] 混合模式: 尝试 API 模式...'));
-      const result = await this.detectByApi(roomIdOrUrl);
+      const result = await this.detectByApi(roomIdOrUrl, signal);
       Logger.verbose(chalk.green(`[Stream Detector] API 模式成功: ${result.recordUrl}`));
       return result;
     } catch (error: any) {
+      signal?.throwIfAborted();
       if (error instanceof RoomOfflineError) throw error;
       const errorMessage = error instanceof Error ? error.message : String(error);
       Logger.verbose(chalk.yellow(`[Stream Detector] API 模式失败: ${errorMessage}`));
       Logger.verbose(chalk.blue('[Stream Detector] 回退到浏览器模式...'));
       try {
-        const browserResult = await this.detectByBrowser(roomIdOrUrl);
+        const browserResult = await this.detectByBrowser(roomIdOrUrl, signal);
         Logger.verbose(chalk.green(`[Stream Detector] 浏览器模式成功: ${browserResult.recordUrl}`));
         return browserResult;
       } catch (browserError: any) {
+        signal?.throwIfAborted();
         const browserErrorMessage =
           browserError instanceof Error ? browserError.message : String(browserError);
         Logger.error(chalk.red(`[Stream Detector] 浏览器模式也失败: ${browserErrorMessage}`));
@@ -115,11 +121,15 @@ export class StreamDetector {
   /**
    * API 模式检测
    */
-  private async detectByApi(roomIdOrUrl: string): Promise<DetectedStreamInfo> {
+  private async detectByApi(
+    roomIdOrUrl: string,
+    signal?: AbortSignal
+  ): Promise<DetectedStreamInfo> {
     const roomId = extractRoomId(roomIdOrUrl);
     try {
       Logger.verbose(chalk.gray(`[API Mode] 获取房间信息: ${roomId}`));
-      const streamInfo = await this.apiClient.getStreamUrl(roomIdOrUrl, this.quality);
+      const streamInfo = await this.apiClient.getStreamUrl(roomIdOrUrl, this.quality, signal);
+      signal?.throwIfAborted();
 
       if (!streamInfo.isLive) {
         throw new RoomOfflineError(streamInfo.message || '直播间未开播');
@@ -142,8 +152,9 @@ export class StreamDetector {
       // Validate URL connectivity (skip for API mode URLs as they're from official API)
       // URL validation can be too strict for FLV streams that don't support HEAD requests
       try {
-        await this.validateUrl(streamInfo.recordUrl);
+        await this.validateUrl(streamInfo.recordUrl, signal);
       } catch (error) {
+        signal?.throwIfAborted();
         // Log warning but don't fail - API URLs are trusted
         Logger.verbose(
           chalk.yellow(
@@ -164,6 +175,7 @@ export class StreamDetector {
         availableQualities: streamInfo.availableQualities,
       };
     } catch (error: unknown) {
+      signal?.throwIfAborted();
       if (error instanceof RoomOfflineError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       Logger.verbose(chalk.red(`[API Mode] 检测失败: ${message}`));
@@ -177,32 +189,42 @@ export class StreamDetector {
   /**
    * 浏览器模式检测
    */
-  private async detectByBrowser(roomIdOrUrl: string): Promise<DetectedStreamInfo> {
+  private async detectByBrowser(
+    roomIdOrUrl: string,
+    signal?: AbortSignal
+  ): Promise<DetectedStreamInfo> {
     const roomId = extractRoomId(roomIdOrUrl);
+    const cancelBrowser = () => {
+      void this.browserController?.close().catch(() => undefined);
+    };
     try {
       Logger.verbose(chalk.gray(`[Browser Mode] 启动浏览器检测: ${roomId}`));
 
       // 启动浏览器
       this.browserController = new BrowserController({
         headless: this.headless,
+        cookies: this.cookies,
         onStreamDetected: (type: string, url: string) => {
           Logger.verbose(
             chalk.gray(`[Browser Mode] 检测到流 (${type}): ${url.substring(0, 100)}...`)
           );
         },
       });
-      await this.browserController.launch();
+      await this.browserController.launch(signal);
+      signal?.throwIfAborted();
+      signal?.addEventListener('abort', cancelBrowser, { once: true });
       Logger.verbose(chalk.gray('[Browser Mode] 浏览器已启动'));
 
       // 访问直播间
-      await this.browserController.navigateToLive(roomId);
+      await this.browserController.navigateToLive(roomId, signal);
       Logger.verbose(chalk.gray('[Browser Mode] 页面已加载，等待流检测...'));
 
       // 提取页面元数据（主播名、标题）
       const pageMetadata = await this.browserController.extractPageMetadata();
 
       // 等待流检测
-      const streamUrls = await this.browserController.waitForStream(30000);
+      const streamUrls = await this.browserController.waitForStream(30000, signal);
+      signal?.throwIfAborted();
 
       if (streamUrls.length === 0) {
         // 提供详细的诊断信息
@@ -259,6 +281,7 @@ export class StreamDetector {
         availableQualities: [],
       };
     } catch (error: unknown) {
+      signal?.throwIfAborted();
       const message = error instanceof Error ? error.message : String(error);
       Logger.error(chalk.red(`[Browser Mode] 检测失败: ${message}`));
       if (error instanceof Error && error.stack) {
@@ -266,6 +289,7 @@ export class StreamDetector {
       }
       throw new StreamDetectionError(`浏览器检测失败: ${message}`, error);
     } finally {
+      signal?.removeEventListener('abort', cancelBrowser);
       if (this.browserController) {
         Logger.verbose(chalk.gray('[Browser Mode] 关闭浏览器...'));
         await this.cleanup();
@@ -286,9 +310,9 @@ export class StreamDetector {
   /**
    * Validate URL connectivity
    */
-  private async validateUrl(url: string): Promise<void> {
+  private async validateUrl(url: string, signal?: AbortSignal): Promise<void> {
     Logger.verbose(chalk.gray(`[Stream Detector] Verifying stream URL connectivity...`));
-    const { valid, status } = await validateStreamUrl(url);
+    const { valid, status } = await validateStreamUrl(url, signal);
     if (valid) {
       Logger.verbose(chalk.green(`[Stream Detector] Stream URL is reachable (Status: ${status})`));
       return;

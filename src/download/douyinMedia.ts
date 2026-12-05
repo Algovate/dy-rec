@@ -1,7 +1,9 @@
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DEFAULT_DOWNLOAD_QUALITY, type Quality } from '../constants.js';
 import { hasBinary, ffmpegBinary, ffprobeBinary, missingBinaryError } from '../utils/binaries.js';
+import { parseCookieHeader } from '../utils/cookies.js';
 import { AppError } from '../utils/errors.js';
 import { selectTracks } from './quality.js';
 import type { VideoDetails } from './douyinVideoDetails.js';
@@ -18,15 +20,22 @@ export interface MediaTrack {
 
 export type ProbeFn = (url: string, signal: AbortSignal) => Promise<MediaTrack>;
 
+interface ExpectedTracks {
+  duration?: number;
+  hasAudio: boolean;
+}
+
 export interface MediaSources {
   videoUrl: string;
   audioUrl?: string;
-  /** 是否经过 ffprobe 校验（缺少 FFmpeg 时为 false） */
+  /** 是否已用 ffprobe 检查源流 */
   verified: boolean;
+  expectedTracks?: ExpectedTracks;
 }
 
 export interface ResolveOptions {
   quality?: Quality;
+  cookies?: string;
   /** 注入式探测函数，测试时可绕过真实的 ffprobe */
   probe?: ProbeFn;
   /** 是否具备探测能力（默认检查 ffprobe 是否可用） */
@@ -37,9 +46,34 @@ function sameDuration(first: number, second: number): boolean {
   return Math.abs(first - second) <= 0.5;
 }
 
-async function probeMedia(
+function probeMedia(
   url: string,
   userAgent: string,
+  signal: AbortSignal,
+  cookies?: string
+): Promise<MediaTrack> {
+  const inputOptions = [
+    '-rw_timeout',
+    '8000000',
+    '-user_agent',
+    userAgent,
+    '-referer',
+    DOUYIN_REFERER,
+  ];
+  if (cookies && !/[\r\n]/.test(cookies)) {
+    // FFmpeg matches the cookie against its Host header, including a non-default port.
+    const { host } = new URL(url);
+    const scopedCookies = parseCookieHeader(cookies)
+      .map(({ name, value }) => `${name}=${value}; path=/; domain=${host};`)
+      .join('\n');
+    if (scopedCookies) inputOptions.push('-cookies', scopedCookies);
+  }
+  return readTracks(url, inputOptions, signal);
+}
+
+async function readTracks(
+  source: string,
+  inputOptions: string[],
   signal: AbortSignal
 ): Promise<MediaTrack> {
   const { stdout } = await runCommand(
@@ -47,24 +81,19 @@ async function probeMedia(
     [
       '-v',
       'error',
-      '-rw_timeout',
-      '8000000',
-      '-user_agent',
-      userAgent,
-      '-referer',
-      DOUYIN_REFERER,
+      ...inputOptions,
       '-show_entries',
       'format=duration:stream=codec_type',
       '-of',
       'json',
-      url,
+      source,
     ],
     { timeout: 15000, signal }
   );
   const media: { format?: { duration?: string }; streams?: { codec_type: string }[] } =
     JSON.parse(stdout);
   return {
-    url,
+    url: source,
     duration: Number(media.format?.duration),
     hasVideo: media.streams?.some((stream) => stream.codec_type === 'video') ?? false,
     hasAudio: media.streams?.some((stream) => stream.codec_type === 'audio') ?? false,
@@ -92,13 +121,14 @@ export async function resolveMediaSources(
     ? await options.probeAvailable()
     : await hasBinary(ffprobeBinary());
   if (!probeAvailable) {
-    if (details.hasSeparateAudio) throw missingBinaryError('ffmpeg');
+    if (details.hasSeparateAudio) throw missingBinaryError('ffprobe');
     return { videoUrl: candidates[0].url, verified: false };
   }
 
   const signal = AbortSignal.timeout(timeout);
   const probe: ProbeFn =
-    options.probe ?? ((url, probeSignal) => probeMedia(url, userAgent, probeSignal));
+    options.probe ??
+    ((url, probeSignal) => probeMedia(url, userAgent, probeSignal, options.cookies));
   let probeFailed = false;
   const inspect = async (url: string): Promise<MediaTrack | undefined> => {
     if (signal.aborted) return;
@@ -113,6 +143,16 @@ export async function resolveMediaSources(
     }
   };
 
+  const selected = (video: MediaTrack, audioUrl?: string): MediaSources => ({
+    videoUrl: video.url,
+    ...(audioUrl ? { audioUrl } : {}),
+    verified: true,
+    expectedTracks: {
+      hasAudio: video.hasAudio || audioUrl !== undefined,
+      duration: details.duration ?? (video.duration > 0 ? video.duration : undefined),
+    },
+  });
+
   let videoOnly: MediaTrack | undefined;
   const audioProbes = new Map<string, MediaTrack | undefined>();
   for (const track of candidates) {
@@ -121,7 +161,7 @@ export async function resolveMediaSources(
     if (!video?.hasVideo || (details.duration && !sameDuration(video.duration, details.duration))) {
       continue;
     }
-    if (video.hasAudio) return { videoUrl: video.url, verified: true };
+    if (video.hasAudio) return selected(video);
 
     videoOnly ??= video;
     for (const audioUrl of details.audioUrls) {
@@ -129,13 +169,13 @@ export async function resolveMediaSources(
       if (!audioProbes.has(audioUrl)) audioProbes.set(audioUrl, await inspect(audioUrl));
       const audio = audioProbes.get(audioUrl);
       if (audio?.hasAudio && !audio.hasVideo && sameDuration(audio.duration, video.duration)) {
-        return { videoUrl: video.url, audioUrl: audio.url, verified: true };
+        return selected(video, audio.url);
       }
     }
   }
 
   if (videoOnly && !details.hasSeparateAudio) {
-    return { videoUrl: videoOnly.url, verified: true };
+    return selected(videoOnly);
   }
   if (signal.aborted) throw new Error('检查媒体流超时，请重试或增大 --timeout');
   if (probeFailed) throw new Error('读取抖音媒体流失败，请检查网络连接后重试');
@@ -143,6 +183,32 @@ export async function resolveMediaSources(
     throw new AppError('该视频声明了独立音轨，但无法读取时长匹配的音频流', 'CONTRACT_DRIFT');
   }
   throw new AppError('未找到与作品详情时长匹配的视频流', 'CONTRACT_DRIFT');
+}
+
+export async function verifyArtifact(
+  outputPath: string,
+  expected: ExpectedTracks,
+  timeout: number
+): Promise<void> {
+  let media: MediaTrack;
+  try {
+    media = await readTracks(
+      path.resolve(outputPath),
+      ['-protocol_whitelist', 'file'],
+      AbortSignal.timeout(timeout)
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw missingBinaryError('ffprobe');
+    throw new AppError('无法读取下载成品的媒体信息', 'UNKNOWN', error);
+  }
+
+  if (
+    !media.hasVideo ||
+    (expected.hasAudio && !media.hasAudio) ||
+    (expected.duration !== undefined && !sameDuration(media.duration, expected.duration))
+  ) {
+    throw new AppError('下载成品缺少所需轨道或时长与源流不符', 'UNKNOWN');
+  }
 }
 
 export async function muxMedia(

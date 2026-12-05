@@ -32,7 +32,7 @@ test('skips candidates whose duration does not match the item', async () => {
     }),
   });
 
-  assert.deepEqual(media, { videoUrl: 'sd', verified: true });
+  assert.deepEqual(media, { videoUrl: 'sd', verified: true, expectedTracks: { hasAudio: true, duration: 2 } });
 });
 
 test('pairs a video-only track with an audio track of the same duration', async () => {
@@ -52,7 +52,7 @@ test('pairs a video-only track with an audio track of the same duration', async 
     }),
   });
 
-  assert.deepEqual(media, { videoUrl: 'video', audioUrl: 'audio', verified: true });
+  assert.deepEqual(media, { videoUrl: 'video', audioUrl: 'audio', verified: true, expectedTracks: { hasAudio: true, duration: 2 } });
 });
 
 test('without probe support, split-audio videos fail and plain videos are unverified', async () => {

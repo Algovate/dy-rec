@@ -1,6 +1,6 @@
 import { DouyinApi, DouyinApiOptions, RoomInfo } from '../api/douyinApi.js';
 import chalk from 'chalk';
-import { ROOM_STATUS_LIVE, DEFAULT_WATCH_INTERVAL } from '../constants.js';
+import { ROOM_STATUS_LIVE, ROOM_STATUS_OFFLINE, DEFAULT_WATCH_INTERVAL } from '../constants.js';
 import { getErrorMessage } from '../utils/errors.js';
 
 export interface RoomWatcherOptions {
@@ -8,8 +8,9 @@ export interface RoomWatcherOptions {
   proxy?: any;
   interval?: number;
   autoStart?: boolean;
-  onLiveStart?: (roomId: string, roomInfo: RoomInfo) => Promise<void> | void;
+  onLive?: (roomId: string, roomInfo: RoomInfo, started: boolean) => Promise<void> | void;
   onLiveEnd?: (roomId: string, recordingInfo: RecordingInfo) => Promise<void> | void;
+  isRecording?: (roomId: string) => boolean;
 }
 
 export interface RecordingInfo {
@@ -39,8 +40,9 @@ export class RoomWatcher {
   private apiClient: DouyinApi;
   private interval: number;
   private autoStart: boolean;
-  private onLiveStart?: (roomId: string, roomInfo: RoomInfo) => Promise<void> | void;
+  private onLive?: RoomWatcherOptions['onLive'];
   private onLiveEnd?: (roomId: string, recordingInfo: RecordingInfo) => Promise<void> | void;
+  private recordingActive?: RoomWatcherOptions['isRecording'];
   private controller?: AbortController;
   private activePoll?: Promise<void>;
   private watchTimeout?: NodeJS.Timeout;
@@ -61,8 +63,9 @@ export class RoomWatcher {
       throw new Error('Watch interval must be a positive integer within the Node.js timer range');
     }
     this.autoStart = options.autoStart !== false;
-    this.onLiveStart = options.onLiveStart;
+    this.onLive = options.onLive;
     this.onLiveEnd = options.onLiveEnd;
+    this.recordingActive = options.isRecording;
   }
 
   async watch(roomIds: string | string[]): Promise<void> {
@@ -104,7 +107,7 @@ export class RoomWatcher {
     for (const roomId of roomIds) {
       if (signal.aborted) return;
       try {
-        const roomInfo = await this.apiClient.getRoomInfo(roomId);
+        const roomInfo = await this.apiClient.getRoomInfo(roomId, signal);
         if (signal.aborted) return;
         await this.updateRoom(roomId, roomInfo);
       } catch (error: unknown) {
@@ -119,17 +122,19 @@ export class RoomWatcher {
 
   private async updateRoom(roomId: string, roomInfo: RoomInfo): Promise<void> {
     const current = this.liveRooms.get(roomId);
-    if (roomInfo.status === ROOM_STATUS_LIVE && !current) {
-      console.log(chalk.green(`[Room Watcher] 房间 ${roomId} 开播了`));
-      this.liveRooms.set(roomId, {
-        startTime: Date.now(),
-        anchorName: roomInfo.anchorName,
-        title: roomInfo.title,
-      });
-      if (this.autoStart) {
-        await this.onLiveStart?.(roomId, roomInfo);
+    if (roomInfo.status === ROOM_STATUS_LIVE) {
+      if (!current) {
+        console.log(chalk.green(`[Room Watcher] 房间 ${roomId} 开播了`));
+        this.liveRooms.set(roomId, {
+          startTime: Date.now(),
+          anchorName: roomInfo.anchorName,
+          title: roomInfo.title,
+        });
       }
-    } else if (roomInfo.status !== ROOM_STATUS_LIVE && current) {
+      if (this.autoStart) {
+        await this.onLive?.(roomId, roomInfo, !current);
+      }
+    } else if (roomInfo.status === ROOM_STATUS_OFFLINE && current) {
       console.log(chalk.yellow(`[Room Watcher] 房间 ${roomId} 下播了`));
       this.liveRooms.delete(roomId);
       if (this.autoStart) {
@@ -163,12 +168,14 @@ export class RoomWatcher {
             roomId,
             ...info,
             duration: Math.floor((Date.now() - info.startTime) / 1000),
-          }))
+          })).filter(({ roomId }) => this.isRecording(roomId))
         : [],
     };
   }
 
   isRecording(roomId: string): boolean {
-    return this.autoStart && this.liveRooms.has(roomId);
+    return (
+      this.autoStart && this.liveRooms.has(roomId) && (this.recordingActive?.(roomId) ?? false)
+    );
   }
 }

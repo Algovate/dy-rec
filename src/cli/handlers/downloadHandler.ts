@@ -105,6 +105,7 @@ export async function downloadVideo(options: DownloadOptions): Promise<DownloadR
         },
         quality: result.quality,
         verified: result.verified,
+        artifactVerified: result.artifactVerified,
       },
       overwrite
     );

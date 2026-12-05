@@ -4,8 +4,8 @@
 
 ```bash
 node -v            # 需要 18 或更高
-ffmpeg -version    # 录制必需；下载仅在合并独立音轨时需要
-ffprobe -version   # 同上
+ffmpeg -version    # 直播录制和独立音轨合并需要
+ffprobe -version   # 检查下载源流和成品，声明独立音轨的视频必须安装
 npm run build
 node dist/cli.js --version
 ```
@@ -19,11 +19,11 @@ node dist/cli.js doctor
 输出中：
 
 - `✓` 通过
-- `!` 警告（不影响使用，例如未安装 FFmpeg）
+- `!` 警告。自检仍可成功，部分功能可能受限
 - `✗` 失败（退出码为 `1`，需要先修复）
 
 ```bash
-# 额外用真实链接探测一次（不下载媒体）
+# 用真实视频链接检查浏览器采集和详情解析
 node dist/cli.js doctor --url 'https://v.douyin.com/xxxxxx/'
 
 # 指定其他契约 fixture
@@ -53,7 +53,7 @@ node dist/cli.js download 'https://v.douyin.com/xxxxxx/'
 
 - 支持短链与完整视频链接；也支持一次传多个链接或 `--file` 读取列表。
 - 默认选择最高分辨率，产物写入 `./output/downloads`，以视频 ID 命名。
-- 同时生成 `<文件名>.json`，包含标题、作者、画质与 `verified`（是否经过音画校验）。
+- 同时生成 `<文件名>.json`，其中 `verified` 表示源流是否已检查，`artifactVerified` 表示本地成品是否已检查。
 - 默认不覆盖已有文件；需要替换时加 `--overwrite`。
 
 完整选项见 [短视频下载](downloading.md)。
@@ -68,7 +68,7 @@ node dist/cli.js <command> [options]
 dy-rec <command> [options]
 ```
 
-**npm 参数规则**：位置参数可直接传给脚本（如 `npm start 379595210124`）；以 `-` 开头的参数需要用 `--` 分隔，避免被 npm 自身解析，例如 `npm start -- --verbose`。
+**npm 参数规则**：位置参数可直接传给脚本（如 `npm start 379595210124`）；以 `-` 开头的参数需要用 `--` 分隔，避免被 npm 自身解析，例如 `npm start -- --verbose 379595210124`。
 
 ## 下一步
 

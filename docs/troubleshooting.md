@@ -12,7 +12,7 @@ node dist/cli.js doctor
 | `!` | 警告（功能可能受限） | 无 |
 | `✗` | 失败 | 使退出码变为 `1` |
 
-`doctor` 检查 Chromium、ffprobe、ffmpeg、CDN 正则与契约 fixture。加 `--url <链接>` 可额外做一次真实探测（不下载媒体）。
+默认 `doctor` 检查 Chromium、ffprobe、ffmpeg、固定 CDN 正则样本与本地契约 fixture。用 `--url <链接>` 可额外检查浏览器能否获取并解析该视频的详情。
 
 ---
 
@@ -20,7 +20,7 @@ node dist/cli.js doctor
 
 ### 找不到 FFmpeg 或 ffprobe
 
-录制功能强依赖 FFmpeg / ffprobe。下载仅在合并独立音轨时需要；普通视频缺少 FFmpeg 时会跳过音画校验并继续下载。
+直播录制需要 ffmpeg。下载使用 ffprobe 检查源流和成品，声明独立音轨的视频必须通过源流检查。选中的音视频轨道分开时，还需要 ffmpeg 合并。普通视频在缺少 ffprobe 时仍可下载。
 
 ```bash
 ffmpeg -version
@@ -59,7 +59,7 @@ node -v
 
 ```bash
 npm start 379595210124
-npm start -- --verbose
+npm start -- --verbose 379595210124
 ```
 
 ### 退出码为 2
@@ -87,7 +87,7 @@ node dist/cli.js 379595210124 -m api --cookies-file cookie.txt
 ### 录制经常中断
 
 1. 使用 `--format fmp4` 或 `--format ts`（中断安全）
-2. 确认配置中 `recording.reconnect` 为 `true`
+2. `batch` 和 `watch` 可检查配置中的 `recording.reconnect`。单房间 `record` 默认在录制中断后重连
 3. 使用分段录制：`--segment`
 4. 检查网络稳定性
 
@@ -116,8 +116,8 @@ node dist/cli.js 379595210124 -m api --cookies-file cookie.txt
 | `0` | 成功 | — |
 | `1` | 网络 / HTTP 错误、输出已存在、批量混合失败 | 重试；需要替换时加 `--overwrite`；查看 stderr 的逐条 `[失败]` |
 | `2` | 参数错误、链接无法解析 | 检查选项与链接；短链需可正常打开 |
-| `3` | 缺少 FFmpeg（分离音轨需合并） | 安装 FFmpeg 或设置 `FFMPEG_PATH` / `FFPROBE_PATH` |
-| `4` | 契约漂移：页面有效但读不到播放信息 | 跑 `doctor`，必要时重采 fixture（见下） |
+| `3` | 缺少必要的 ffprobe 或 ffmpeg | 安装缺少的工具，或设置对应的 `FFMPEG_PATH` / `FFPROBE_PATH` |
+| `4` | 契约漂移：页面有效但读不到播放信息 | 用该链接运行 `doctor --url`，必要时重采 fixture |
 
 ### 文件已存在
 
@@ -129,25 +129,25 @@ node dist/cli.js download '<链接>' --overwrite
 
 ### 下载到没有声音的视频
 
-可能是音轨独立的视频但缺少 FFmpeg，或音画校验被跳过。检查 `doctor` 的 ffmpeg 项，并查看产物的 `.json` 元数据中 `verified` 是否为 `false`。
+先确认原视频有声音，再查看产物元数据的 `verified` 和 `artifactVerified`。若为 `false`，运行 `doctor` 查看 ffprobe 是否可用，并可用 `ffprobe -v error -show_streams <文件路径>` 检查本地文件是否含音轨。下载在缺少合并所需依赖时会以退出码 `3` 失败。
 
 ### 下载很慢或超时
 
 - `--timeout` 控制单阶段超时（默认 30 秒），弱网可适当增大
-- 默认重试 2 次；服务端支持 `Range` 时会续传
+- 默认重试 2 次。资源版本和响应范围可确认时会续传，具体条件见[断点续传](downloading.md#断点续传)
 - 403/404 属于不可重试错误，重试不会改善
 
 ---
 
 ## 契约漂移
 
-当抖音改版导致页面结构或接口字段变化时，`doctor` 会报 fixture 或 CDN 项异常，下载可能返回退出码 `4`。
+页面或接口字段变化时，下载可能返回退出码 `4`。默认自检只验证本地样本，线上排查应从同一个失败链接的实时探测开始。
 
 处理流程：
 
 ```bash
-# 1. 定位
-node dist/cli.js doctor
+# 1. 对失败的真实链接做实时探测
+node dist/cli.js doctor --url '<抖音视频链接>'
 
 # 2. 重新采集真实响应（脱敏后写入 test/fixtures/aweme-detail.json）
 npm run fixture:record -- '<抖音视频链接>'

@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { RecordingStatus } from '../recorders/flvRecorder.js';
+import type { RecordingStatus } from '../recorders/baseRecorder.js';
 import {
   DEFAULT_RECONNECT_MAX_RETRIES,
   DEFAULT_RECONNECT_RETRY_DELAY,

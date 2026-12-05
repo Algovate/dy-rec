@@ -56,13 +56,15 @@ CLI（commander）
 | `src/cli/handlers/` | 录制、批量、下载、自检的用例编排 |
 | `src/download/douyinVideoDetails.ts` | 拦截 detail 响应、解析候选流与 CDN 白名单 |
 | `src/download/quality.ts` | 纯函数选流（档位与分辨率排序） |
-| `src/download/douyinMedia.ts` | 轨道探测、时长匹配、注入式 probe、音视频合并 |
+| `src/download/douyinMedia.ts` | 源流探测、轨道匹配、音视频合并与成品检查 |
 | `src/download/browserSession.ts` | 浏览器启动与 UA / 视口 / Cookie 准备 |
 | `src/download/metadata.ts` | 页面元数据提取 |
 | `src/download/transfer.ts` | 单文件传输、Range 续传、stderr 进度 |
 | `src/download/retry.ts` | 分阶段可重试判定与指数退避 |
 | `src/download/videoDownloader.ts` | 采集 → 落盘 → 合并的编排 |
-| `src/core/` | 直播流探测、任务管理、浏览器控制 |
+| `src/core/recordingSession.ts` | 三个录制入口共享的探流、重连、停止与产物清单 |
+| `src/core/taskManager.ts` | 录制会话的并发限制与房间去重 |
+| `src/monitor/roomWatcher.ts` | 轮询并报告已确认的直播状态 |
 | `src/api/` | 直播 API 客户端与签名 |
 | `src/recorders/` | FLV / HLS / 分段录制器 |
 | `src/config/configManager.ts` | 配置加载、校验与生成 |
@@ -73,7 +75,7 @@ CLI（commander）
 
 - 使用 Node 内置 `node:test`，测试文件位于 `test/*.mjs`，针对 `dist/` 运行。
 - 录制器测试会实际调用 FFmpeg；下载测试通过本地 HTTP 服务与 mock 浏览器，不依赖外网。
-- 契约测试读取 `test/fixtures/aweme-detail.json`，用于检测抖音结构变化。
+- 契约测试用 `test/fixtures/aweme-detail.json` 检查解析器与已保存样本的兼容性。线上契约用 `doctor --url <链接>` 探测。
 
 提交前至少执行：
 
@@ -85,7 +87,7 @@ npm run lint && npm run type-check && npm test
 
 唯一事实源是 `docs/contracts/douyin-web.md`。抖音改版时的标准动作：
 
-1. `node dist/cli.js doctor` 判断坏在哪一层（浏览器 / FFmpeg / CDN 正则 / 契约）
+1. `node dist/cli.js doctor --url '<链接>'` 检查真实链接的采集和详情解析。默认自检检查本地依赖、固定样本和 fixture
 2. `npm run fixture:record -- '<链接>'` 重采 fixture，对比 diff
 3. 更新解析逻辑与契约文档
 4. `npm test` 回归
@@ -101,7 +103,7 @@ fixture 采集脚本会脱敏：只保留解析依赖字段，URL 只保留 CDN 
 
 ## 约定
 
-- **输出流**：业务结果走 stdout，日志与进度走 stderr；`--json` 只输出一个 JSON 文档。
+- **下载输出**以 stdout 返回路径或一个 JSON 汇总。参数解析错误写入 stderr，stdout 为空。
 - **退出码**：`0` 成功、`1` 一般失败、`2` 参数错误、`3` 依赖缺失、`4` 契约漂移。
 - **安全**：不内置默认 Cookie；日志与错误中不得出现 Cookie 明文。
 - **重试**：确定性错误（链接无效、契约漂移、缺少依赖、输出已存在）不重试。

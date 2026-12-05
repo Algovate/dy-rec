@@ -26,6 +26,7 @@ export interface RecordingMetadata {
     format: string;
 
     segmentEnabled: boolean;
+    status?: 'completed' | 'partial';
   };
   file: {
     filename: string;
@@ -60,8 +61,9 @@ export interface DownloadMetadata {
   };
   /** 下载画质档位 */
   quality?: string;
-  /** 是否经过 ffprobe 校验（缺少 FFmpeg 时为 false） */
+  /** 是否已用 ffprobe 检查源流 */
   verified?: boolean;
+  artifactVerified?: boolean;
   file: {
     filename: string;
     path: string;

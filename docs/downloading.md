@@ -47,8 +47,8 @@ node dist/cli.js download <urls...> [options]
 ### 产物与元数据
 
 - 默认文件名 `<videoId>.mp4`；`-o` 可指定文件名（单链接）。
-- 同时写入 `<文件名>.json`，包含标题、作者、发布时间、来源链接、画质与 `verified`。
-- `verified` 表示是否经过 ffprobe 音画校验；缺少 FFmpeg 时为 `false`。
+- 同时写入 `<文件名>.json`，包含标题、作者、发布时间、来源链接、画质、`verified` 和 `artifactVerified`。
+- `verified` 表示是否用 ffprobe 检查了源流。`artifactVerified` 表示发布前是否用 ffprobe 检查了本地成品的轨道与已知时长。两者都依赖 ffprobe，成品检查的范围是媒体结构和轨道信息。
 
 ### 重试
 
@@ -59,12 +59,12 @@ node dist/cli.js download <urls...> [options]
 
 ### 断点续传
 
-媒体传输在重试之间复用临时文件；服务端返回 `206` 时使用 `Range` 续传，否则从头下载。
+重试时使用强 ETag 和 `If-Range` 确认资源版本，只有 `206` 的资源、范围和长度都吻合时才追加。缺少可用 ETag、范围不一致或收到 `416` 时，改用完整请求。续传只在本次下载的重试之间生效。
 
 ### FFmpeg 依赖
 
-- 普通视频（音轨与视频合流）：无需 FFmpeg，缺少时跳过音画校验并给出提示。
-- 音轨独立的视频：必须用 FFmpeg 合并；缺少时以退出码 `3` 失败，并提示安装方式。
+- 普通视频无需 FFmpeg。缺少 ffprobe 时仍可下载，跳过源流和成品的媒体检查。
+- 声明独立音轨的视频需要 ffprobe 检查源流。选中的视频与音频分开时，还需要 ffmpeg 合并。缺少必要工具时以退出码 `3` 失败。
 - 可通过 `FFMPEG_PATH` / `FFPROBE_PATH` 指定可执行文件。
 
 ### 批量
@@ -81,19 +81,19 @@ node dist/cli.js download <urls...> [options]
 | `--quiet` | 只输出成功产物的路径 | 同上 |
 | `--json` | 一个 JSON 文档 | 同上 |
 
-进度每秒最多刷新一次，写入 stderr，不污染管道。
+媒体传输进度每秒最多在 stderr 刷新一次。命令进入下载处理后，`--json` 会输出一个汇总文档，成功和失败项均可查询。选项拼写、取值或互斥选项等解析错误直接写入 stderr，返回退出码 `2`，stdout 为空。
 
 ## 退出码
 
 | 退出码 | 含义 |
 |---|---|
 | `0` | 成功 |
-| `1` | 一般失败：网络 / HTTP 错误、输出已存在、批量混合失败 |
+| `1` | 一般失败：网络 / HTTP 错误、输出已存在、成品校验失败、批量混合失败 |
 | `2` | 参数错误：选项非法、链接无法解析 |
-| `3` | 缺少依赖：分离音轨需要 FFmpeg |
+| `3` | 缺少必要的 ffprobe 或 ffmpeg |
 | `4` | 契约漂移：页面有效但读不到播放信息，疑似抖音改版 |
 
-批量下载时，退出码优先沿用失败分类：所有失败属于同一类型时为对应的 `2/3/4`，混合类型为 `1`。
+批量下载时，如果所有失败项映射到同一个退出码，就返回该码。失败项映射到不同退出码时返回 `1`。
 
 ## JSON 输出
 
@@ -107,7 +107,9 @@ node dist/cli.js download <urls...> [options]
       "url": "https://v.douyin.com/xxxxxx/",
       "success": true,
       "outputPath": "./output/downloads/123.mp4",
-      "videoId": "123"
+      "videoId": "123",
+      "verified": true,
+      "artifactVerified": true
     }
   ]
 }

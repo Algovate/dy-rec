@@ -6,6 +6,7 @@ import { RoomWatcher } from '../../monitor/roomWatcher.js';
 import { extractRoomId } from '../../utils/roomId.js';
 import {
   DEFAULT_MAX_CONCURRENT_TASKS,
+  DEFAULT_RECONNECT_RETRY_DELAY,
   DEFAULT_WATCH_INTERVAL,
   MAX_TIMER_SECONDS,
   VALID_QUALITIES,
@@ -128,17 +129,26 @@ export async function watchRooms(options: WatchOptions): Promise<void> {
   console.log(chalk.cyan(`Watching ${rooms.size} room(s)\n`));
 
   const taskManager = new TaskManager({ maxConcurrent: DEFAULT_MAX_CONCURRENT_TASKS });
+  const retryAfter = new Map<string, number>();
+  const retryDelay = config.recording?.retryDelay ?? DEFAULT_RECONNECT_RETRY_DELAY;
   const watcher = new RoomWatcher({
     interval: seconds * 1000,
     autoStart: config.watch?.autoStart !== false,
     cookies: config.api?.cookies,
     proxy: config.api?.proxy,
-    onLiveStart: async (roomId, roomInfo) => {
-      console.log(chalk.green(`\n[Live Start] Room ${roomId}: ${roomInfo.anchorName}`));
-      console.log(chalk.green(`  Title: ${roomInfo.title}`));
+    isRecording: (roomId) =>
+      taskManager.getTaskStatus(roomId)?.recorderStatus?.isRecording === true,
+    onLive: async (roomId, roomInfo, started) => {
+      if (started) {
+        console.log(chalk.green(`\n[Live Start] Room ${roomId}: ${roomInfo.anchorName}`));
+        console.log(chalk.green(`  Title: ${roomInfo.title}`));
+      }
       const room = rooms.get(roomId);
-      if (room && !taskManager.hasTask(roomId)) {
-        await taskManager.addTask(roomId, config, { quality: room.quality });
+      if (room && !taskManager.hasTask(roomId) && Date.now() >= (retryAfter.get(roomId) ?? 0)) {
+        const { result } = await taskManager.addTask(roomId, config, { quality: room.quality });
+        void result.then((outcome) => {
+          if (outcome !== 'stopped') retryAfter.set(roomId, Date.now() + retryDelay);
+        });
       }
     },
     onLiveEnd: async (roomId, recordingInfo) => {
@@ -147,6 +157,7 @@ export async function watchRooms(options: WatchOptions): Promise<void> {
         chalk.yellow(`  Live for ${Math.floor((recordingInfo.duration ?? 0) / 60)} minutes`)
       );
       await taskManager.stopTask(roomId);
+      retryAfter.delete(roomId);
     },
   });
 
