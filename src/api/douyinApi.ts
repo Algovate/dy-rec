@@ -127,6 +127,12 @@ export class DouyinApi {
 
       const data = response.data as any;
 
+      if (typeof data === 'string' && data.trim() === '') {
+        throw new Error(
+          '直播 API 返回 HTTP 200 空响应，无法确认开播状态。请检查抖音 Cookie 是否有效'
+        );
+      }
+
       // 调试信息：输出响应结构
       if (!data || !data.data) {
         console.error('[DouyinApi] API 响应格式异常:', JSON.stringify(data).substring(0, 500));

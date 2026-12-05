@@ -26,7 +26,7 @@ node dist/cli.js doctor
 # 用真实视频链接检查浏览器采集和详情解析
 node dist/cli.js doctor --url 'https://v.douyin.com/xxxxxx/'
 
-# 指定其他契约 fixture
+# 指定其他契约 fixture（文件缺失时自检失败）
 node dist/cli.js doctor --fixture ./test/fixtures/aweme-detail.json
 ```
 

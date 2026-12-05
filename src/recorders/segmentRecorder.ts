@@ -1,6 +1,8 @@
 import ffmpeg from 'fluent-ffmpeg';
 import * as path from 'path';
 import { DEFAULT_SEGMENT_DURATION } from '../constants.js';
+import { Logger } from '../utils/logger.js';
+import { redactUrlQuery } from '../utils/streamUrl.js';
 import { BaseRecorder, BaseRecorderOptions } from './baseRecorder.js';
 import {
   getHlsInputOptions,
@@ -95,7 +97,9 @@ export class SegmentRecorder extends BaseRecorder {
       this.startTime = Date.now();
       this.segmentCount = 0;
 
-      console.log(`[Segment Recorder] Starting segmented recording from: ${streamUrl}`);
+      Logger.verbose(
+        `[Segment Recorder] Starting segmented recording from: ${redactUrlQuery(streamUrl)}`
+      );
       console.log(`[Segment Recorder] Segment duration: ${segmentDuration} seconds`);
       console.log(`[Segment Recorder] Output pattern: ${segmentPattern}`);
 

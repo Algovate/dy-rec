@@ -3,7 +3,7 @@ import { BrowserController } from './browser.js';
 import chalk from 'chalk';
 import { extractRoomId } from '../utils/roomId.js';
 import { StreamDetectionError, StreamValidationError } from '../utils/errors.js';
-import { validateStreamUrl } from '../utils/streamUrl.js';
+import { redactUrlQuery, validateStreamUrl } from '../utils/streamUrl.js';
 import { Logger } from '../utils/logger.js';
 
 export type DetectionMode = 'api' | 'browser' | 'hybrid';
@@ -75,7 +75,7 @@ export class StreamDetector {
       try {
         Logger.verbose(chalk.blue('[Stream Detector] 使用 API 模式...'));
         const result = await this.detectByApi(roomIdOrUrl, signal);
-        Logger.verbose(chalk.green(`[Stream Detector] API 模式成功: ${result.recordUrl}`));
+        Logger.verbose(chalk.green('[Stream Detector] API 模式成功'));
         return result;
       } catch (error: any) {
         signal?.throwIfAborted();
@@ -93,7 +93,7 @@ export class StreamDetector {
     try {
       Logger.verbose(chalk.blue('[Stream Detector] 混合模式: 尝试 API 模式...'));
       const result = await this.detectByApi(roomIdOrUrl, signal);
-      Logger.verbose(chalk.green(`[Stream Detector] API 模式成功: ${result.recordUrl}`));
+      Logger.verbose(chalk.green('[Stream Detector] API 模式成功'));
       return result;
     } catch (error: any) {
       signal?.throwIfAborted();
@@ -103,7 +103,7 @@ export class StreamDetector {
       Logger.verbose(chalk.blue('[Stream Detector] 回退到浏览器模式...'));
       try {
         const browserResult = await this.detectByBrowser(roomIdOrUrl, signal);
-        Logger.verbose(chalk.green(`[Stream Detector] 浏览器模式成功: ${browserResult.recordUrl}`));
+        Logger.verbose(chalk.green('[Stream Detector] 浏览器模式成功'));
         return browserResult;
       } catch (browserError: any) {
         signal?.throwIfAborted();
@@ -145,9 +145,7 @@ export class StreamDetector {
           `[API Mode] 检测成功 - 主播: ${streamInfo.anchorName || '未知'}, 标题: ${streamInfo.title || '无'}, 画质: ${streamInfo.quality || '未知'}`
         )
       );
-      Logger.verbose(chalk.gray(`[API Mode] FLV URL: ${streamInfo.flvUrl || '无'}`));
-      Logger.verbose(chalk.gray(`[API Mode] HLS URL: ${streamInfo.hlsUrl || '无'}`));
-      Logger.verbose(chalk.gray(`[API Mode] 录制 URL: ${streamInfo.recordUrl}`));
+      Logger.verbose(chalk.gray(`[API Mode] 录制 URL: ${redactUrlQuery(streamInfo.recordUrl)}`));
 
       // Validate URL connectivity (skip for API mode URLs as they're from official API)
       // URL validation can be too strict for FLV streams that don't support HEAD requests
@@ -177,10 +175,10 @@ export class StreamDetector {
     } catch (error: unknown) {
       signal?.throwIfAborted();
       if (error instanceof RoomOfflineError) throw error;
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactUrlQuery(error instanceof Error ? error.message : String(error));
       Logger.verbose(chalk.red(`[API Mode] 检测失败: ${message}`));
       if (error instanceof Error && error.stack) {
-        Logger.verbose(chalk.gray(`[API Mode] 错误堆栈: ${error.stack}`));
+        Logger.verbose(chalk.gray(`[API Mode] 错误堆栈: ${redactUrlQuery(error.stack)}`));
       }
       throw new StreamDetectionError(`API 检测失败: ${message}`, error);
     }
@@ -205,9 +203,7 @@ export class StreamDetector {
         headless: this.headless,
         cookies: this.cookies,
         onStreamDetected: (type: string, url: string) => {
-          Logger.verbose(
-            chalk.gray(`[Browser Mode] 检测到流 (${type}): ${url.substring(0, 100)}...`)
-          );
+          Logger.verbose(chalk.gray(`[Browser Mode] 检测到流 (${type}): ${redactUrlQuery(url)}`));
         },
       });
       await this.browserController.launch(signal);
@@ -239,13 +235,13 @@ export class StreamDetector {
         Logger.verbose(chalk.yellow(`  - DASH URLs: ${dashUrls.length}`));
 
         if (flvUrls.length > 0) {
-          Logger.verbose(chalk.yellow(`  - FLV URLs: ${flvUrls.join(', ')}`));
+          Logger.verbose(chalk.yellow(`  - FLV URLs: ${flvUrls.map(redactUrlQuery).join(', ')}`));
         }
         if (hlsUrls.length > 0) {
-          Logger.verbose(chalk.yellow(`  - HLS URLs: ${hlsUrls.join(', ')}`));
+          Logger.verbose(chalk.yellow(`  - HLS URLs: ${hlsUrls.map(redactUrlQuery).join(', ')}`));
         }
         if (dashUrls.length > 0) {
-          Logger.verbose(chalk.yellow(`  - DASH URLs: ${dashUrls.join(', ')}`));
+          Logger.verbose(chalk.yellow(`  - DASH URLs: ${dashUrls.map(redactUrlQuery).join(', ')}`));
         }
 
         throw new Error('未检测到流地址（FLV/HLS/DASH）');
@@ -258,7 +254,7 @@ export class StreamDetector {
         throw new Error('无法选择流地址');
       }
 
-      Logger.verbose(chalk.gray(`[Browser Mode] 选择流地址: ${selectedUrl.substring(0, 100)}...`));
+      Logger.verbose(chalk.gray(`[Browser Mode] 选择流地址: ${redactUrlQuery(selectedUrl)}`));
 
       // 确定流类型
       let flvUrl: string | undefined;
@@ -282,10 +278,10 @@ export class StreamDetector {
       };
     } catch (error: unknown) {
       signal?.throwIfAborted();
-      const message = error instanceof Error ? error.message : String(error);
+      const message = redactUrlQuery(error instanceof Error ? error.message : String(error));
       Logger.error(chalk.red(`[Browser Mode] 检测失败: ${message}`));
       if (error instanceof Error && error.stack) {
-        Logger.verbose(chalk.gray(`[Browser Mode] 错误堆栈: ${error.stack}`));
+        Logger.verbose(chalk.gray(`[Browser Mode] 错误堆栈: ${redactUrlQuery(error.stack)}`));
       }
       throw new StreamDetectionError(`浏览器检测失败: ${message}`, error);
     } finally {

@@ -49,7 +49,7 @@ export function checkCdnPattern(): DoctorCheck {
 }
 
 /**
- * 用真实响应 fixture 校验解析层契约；fixture 缺失只算警告。
+ * 用真实响应 fixture 校验解析层契约；默认 fixture 缺失时提示警告。
  */
 export async function checkContractFixture(fixturePath?: string | URL): Promise<DoctorCheck> {
   const target = fixturePath ?? DEFAULT_FIXTURE_PATH;
@@ -58,7 +58,7 @@ export async function checkContractFixture(fixturePath?: string | URL): Promise<
   if (!existsSync(target)) {
     return {
       name: '契约 fixture',
-      status: 'warn',
+      status: fixturePath === undefined ? 'warn' : 'fail',
       detail: `未找到 ${location}，可运行 npm run fixture:record -- <抖音链接> 生成基线`,
     };
   }
@@ -114,6 +114,13 @@ export async function checkChromium(): Promise<DoctorCheck> {
         detail: `未找到浏览器：${executable}（运行 npx puppeteer browsers install chrome）`,
       };
     }
+    const browser = await puppeteer.launch({
+      headless: true,
+      timeout: 10_000,
+      protocolTimeout: 10_000,
+      args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    });
+    await browser.close();
     return { name: 'Chromium', status: 'ok', detail: executable };
   } catch (error) {
     return { name: 'Chromium', status: 'fail', detail: getErrorMessage(error) };

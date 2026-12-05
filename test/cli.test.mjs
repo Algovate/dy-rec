@@ -41,8 +41,32 @@ test('CLI version follows the package and the existing aliases resolve', () => {
   }
 });
 
+test('CLI with no arguments shows the top-level help', () => {
+  const help = runCli('--help');
+  assert.equal(help.status, 0);
+  assert.deepEqual(runCli(), help);
+});
+
+test('download and its aliases show command help when invoked without arguments', () => {
+  const help = runCli('download', '--help');
+  assert.equal(help.status, 0);
+  for (const command of ['download', 'd', 'get']) {
+    assert.deepEqual(runCli(command), help);
+  }
+});
+
+test('reports an unknown subcommand and resolves help for known aliases', () => {
+  for (const args of [['watc'], ['help', 'watc']]) {
+    const result = runCli(...args);
+    assert.equal(result.status, 2);
+    assert.match(result.output, /unknown command.*watc/i);
+  }
+  assert.deepEqual(runCli('help', 'w'), runCli('watch', '--help'));
+});
+
 test('rejects invalid enums, durations, intervals, and extra arguments before doing work', () => {
   const invalidCases = [
+    [['record'], /missing required argument 'roomId'/],
     [['record', '123', '--mode', 'invalid'], /Allowed choices/],
     [['record', '123', '--quality', '720p'], /Allowed choices/],
     [['record', '123', '--format', 'mkv'], /Allowed choices/],
@@ -50,6 +74,7 @@ test('rejects invalid enums, durations, intervals, and extra arguments before do
     [['record', '123', '--segment-duration', '1.5'], /Expected an integer/],
     [['watch', '--interval', '-1'], /Expected an integer/],
     [['batch', '--config', ''], /Expected a non-empty path/],
+    [['d', '--quiet'], /未提供视频链接/],
     [['download', 'https://v.douyin.com/example/', '--timeout', '12abc'], /Expected an integer/],
     [['download', 'https://v.douyin.com/example/', '--concurrency', '0'], /Expected an integer/],
     [['download', 'https://v.douyin.com/example/', '--retries', '99'], /Expected an integer/],

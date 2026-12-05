@@ -10,6 +10,8 @@ export interface RoomWatcherOptions {
   autoStart?: boolean;
   onLive?: (roomId: string, roomInfo: RoomInfo, started: boolean) => Promise<void> | void;
   onLiveEnd?: (roomId: string, recordingInfo: RecordingInfo) => Promise<void> | void;
+  onOffline?: (roomId: string) => Promise<void> | void;
+  onUnknown?: (roomId: string) => Promise<void> | void;
   isRecording?: (roomId: string) => boolean;
 }
 
@@ -42,6 +44,8 @@ export class RoomWatcher {
   private autoStart: boolean;
   private onLive?: RoomWatcherOptions['onLive'];
   private onLiveEnd?: (roomId: string, recordingInfo: RecordingInfo) => Promise<void> | void;
+  private onOffline?: RoomWatcherOptions['onOffline'];
+  private onUnknown?: RoomWatcherOptions['onUnknown'];
   private recordingActive?: RoomWatcherOptions['isRecording'];
   private controller?: AbortController;
   private activePoll?: Promise<void>;
@@ -65,6 +69,8 @@ export class RoomWatcher {
     this.autoStart = options.autoStart !== false;
     this.onLive = options.onLive;
     this.onLiveEnd = options.onLiveEnd;
+    this.onOffline = options.onOffline;
+    this.onUnknown = options.onUnknown;
     this.recordingActive = options.isRecording;
   }
 
@@ -107,9 +113,19 @@ export class RoomWatcher {
     for (const roomId of roomIds) {
       if (signal.aborted) return;
       try {
-        const roomInfo = await this.apiClient.getRoomInfo(roomId, signal);
+        const roomInfo = await this.apiClient
+          .getRoomInfo(roomId, signal)
+          .catch((error: unknown) => {
+            if (!signal.aborted) {
+              console.error(
+                chalk.yellow(
+                  `[Room Watcher] 无法确认房间 ${roomId} 的状态: ${getErrorMessage(error)}`
+                )
+              );
+            }
+          });
         if (signal.aborted) return;
-        await this.updateRoom(roomId, roomInfo);
+        await this.updateRoom(roomId, roomInfo || undefined);
       } catch (error: unknown) {
         if (!signal.aborted) {
           console.error(
@@ -120,9 +136,9 @@ export class RoomWatcher {
     }
   }
 
-  private async updateRoom(roomId: string, roomInfo: RoomInfo): Promise<void> {
+  private async updateRoom(roomId: string, roomInfo?: RoomInfo): Promise<void> {
     const current = this.liveRooms.get(roomId);
-    if (roomInfo.status === ROOM_STATUS_LIVE) {
+    if (roomInfo?.status === ROOM_STATUS_LIVE) {
       if (!current) {
         console.log(chalk.green(`[Room Watcher] 房间 ${roomId} 开播了`));
         this.liveRooms.set(roomId, {
@@ -134,13 +150,20 @@ export class RoomWatcher {
       if (this.autoStart) {
         await this.onLive?.(roomId, roomInfo, !current);
       }
-    } else if (roomInfo.status === ROOM_STATUS_OFFLINE && current) {
-      console.log(chalk.yellow(`[Room Watcher] 房间 ${roomId} 下播了`));
-      this.liveRooms.delete(roomId);
-      if (this.autoStart) {
-        const duration = Math.floor((Date.now() - current.startTime) / 1000);
-        await this.onLiveEnd?.(roomId, { ...current, duration });
+    } else if (roomInfo?.status === ROOM_STATUS_OFFLINE) {
+      if (current) {
+        console.log(chalk.yellow(`[Room Watcher] 房间 ${roomId} 下播了`));
+        this.liveRooms.delete(roomId);
       }
+      if (this.autoStart) {
+        if (current) {
+          const duration = Math.floor((Date.now() - current.startTime) / 1000);
+          await this.onLiveEnd?.(roomId, { ...current, duration });
+        }
+        await this.onOffline?.(roomId);
+      }
+    } else if (this.autoStart) {
+      await this.onUnknown?.(roomId);
     }
   }
 

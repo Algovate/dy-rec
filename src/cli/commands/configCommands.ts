@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { recordWithConfig, watchRooms } from '../handlers/configHandler.js';
+import { recordWithConfig, watchRooms, type WatchOptions } from '../handlers/configHandler.js';
 import { DEFAULT_CONFIG_PATH } from '../../constants.js';
 import { explicitConfig, filePath, seconds } from '../parsers.js';
 
@@ -10,8 +10,13 @@ export function registerWatchCommand(program: Command): void {
     .description('Watch rooms defined in config and record when live')
     .option('-c, --config <path>', 'Configuration file path', filePath, DEFAULT_CONFIG_PATH)
     .option('-i, --interval <seconds>', 'Check interval in seconds (defaults to config)', seconds)
-    .action(async (options: { config: string; interval?: number }, command: Command) => {
-      await watchRooms({ file: explicitConfig(options, command), interval: options.interval });
+    .option('--cookies-file <path>', 'Read the Douyin Cookie header from a file', filePath)
+    .action(async (options: WatchOptions & { config: string }, command: Command) => {
+      await watchRooms({
+        file: explicitConfig(options, command),
+        interval: options.interval,
+        cookiesFile: options.cookiesFile,
+      });
     });
 }
 

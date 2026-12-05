@@ -4,6 +4,7 @@ import { ConfigManager, type RoomConfig } from '../../config/configManager.js';
 import { TaskManager, type TaskOutcome } from '../../core/taskManager.js';
 import { RoomWatcher } from '../../monitor/roomWatcher.js';
 import { extractRoomId } from '../../utils/roomId.js';
+import { resolveCookieHeader } from '../cookies.js';
 import {
   DEFAULT_MAX_CONCURRENT_TASKS,
   DEFAULT_RECONNECT_RETRY_DELAY,
@@ -19,6 +20,7 @@ export interface ConfigOptions {
 export interface WatchOptions {
   file?: string;
   interval?: number;
+  cookiesFile?: string;
 }
 
 type BatchSummary = Record<TaskOutcome, number>;
@@ -126,11 +128,29 @@ export async function watchRooms(options: WatchOptions): Promise<void> {
     );
   }
 
+  if (options.cookiesFile) {
+    const cookies = await resolveCookieHeader({ cookiesFile: options.cookiesFile });
+    config.api = { ...config.api, cookies: cookies ?? '' };
+  }
+
   console.log(chalk.cyan(`Watching ${rooms.size} room(s)\n`));
 
   const taskManager = new TaskManager({ maxConcurrent: DEFAULT_MAX_CONCURRENT_TASKS });
   const retryAfter = new Map<string, number>();
   const retryDelay = config.recording?.retryDelay ?? DEFAULT_RECONNECT_RETRY_DELAY;
+  const enqueue = async (roomId: string, useBrowser = false) => {
+    const room = rooms.get(roomId);
+    if (!room || taskManager.hasTask(roomId) || Date.now() < (retryAfter.get(roomId) ?? 0)) return;
+
+    if (useBrowser) {
+      console.log(chalk.yellow(`[Watch] 房间 ${roomId} 状态未知，尝试浏览器探流`));
+    }
+    const taskConfig = useBrowser ? { ...config, mode: 'browser' as const } : config;
+    const { result } = await taskManager.addTask(roomId, taskConfig, { quality: room.quality });
+    void result.then((outcome) => {
+      if (outcome !== 'stopped') retryAfter.set(roomId, Date.now() + retryDelay);
+    });
+  };
   const watcher = new RoomWatcher({
     interval: seconds * 1000,
     autoStart: config.watch?.autoStart !== false,
@@ -143,19 +163,16 @@ export async function watchRooms(options: WatchOptions): Promise<void> {
         console.log(chalk.green(`\n[Live Start] Room ${roomId}: ${roomInfo.anchorName}`));
         console.log(chalk.green(`  Title: ${roomInfo.title}`));
       }
-      const room = rooms.get(roomId);
-      if (room && !taskManager.hasTask(roomId) && Date.now() >= (retryAfter.get(roomId) ?? 0)) {
-        const { result } = await taskManager.addTask(roomId, config, { quality: room.quality });
-        void result.then((outcome) => {
-          if (outcome !== 'stopped') retryAfter.set(roomId, Date.now() + retryDelay);
-        });
-      }
+      await enqueue(roomId);
     },
-    onLiveEnd: async (roomId, recordingInfo) => {
+    onUnknown: config.mode === 'api' ? undefined : (roomId) => enqueue(roomId, true),
+    onLiveEnd: (roomId, recordingInfo) => {
       console.log(chalk.yellow(`\n[Live End] Room ${roomId}`));
       console.log(
         chalk.yellow(`  Live for ${Math.floor((recordingInfo.duration ?? 0) / 60)} minutes`)
       );
+    },
+    onOffline: async (roomId) => {
       await taskManager.stopTask(roomId);
       retryAfter.delete(roomId);
     },

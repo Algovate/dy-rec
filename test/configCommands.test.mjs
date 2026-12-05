@@ -14,6 +14,7 @@ import { DEFAULT_MAX_CONCURRENT_TASKS } from '../dist/constants.js';
 import { BrowserController } from '../dist/core/browser.js';
 import { RoomOfflineError, StreamDetector } from '../dist/core/streamDetector.js';
 import { RoomWatcher } from '../dist/monitor/roomWatcher.js';
+import { StreamCollector } from '../dist/core/streamCollector.js';
 import { FlvRecorder } from '../dist/recorders/flvRecorder.js';
 
 function deferred() {
@@ -170,6 +171,46 @@ test('batch finishes a configured retry before reporting another room failure', 
   await access(outputs[1] + '.json');
 });
 
+test('batch defaults to fMP4 and reconnects when the config omits both settings', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'dy-capture-defaults-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = await configFile(t, { output: { dir }, recording: { retryDelay: 0 } });
+  t.mock.method(StreamDetector.prototype, 'detectStream', async () => ({
+    mode: 'api', roomId: '123', anchorName: 'host', title: 'title',
+    quality: 'origin', recordUrl: 'https://example.invalid/live.flv',
+  }));
+  const formats = [];
+  const log = t.mock.method(console, 'log', () => {});
+  t.mock.method(FlvRecorder.prototype, 'record', async (_url, filename, { format }) => {
+    const output = join(dir, filename);
+    const logText = log.mock.calls.map(({ arguments: args }) => args.join(' ')).join('\n');
+    assert.ok(logText.includes(`[Recording] 房间 123 正在启动录制: ${output}`), logText);
+    formats.push(format);
+    if (formats.length === 1) throw new Error('stream interrupted');
+    await writeFile(output, 'recorded stream');
+    return output;
+  });
+
+  const result = await recordWithConfig({ file });
+  assert.equal(result.completed, 1);
+  assert.deepEqual(formats, ['fmp4', 'fmp4']);
+});
+
+test('stream detection reports a protocol once while retaining every signed URL', (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  const url = 'https://example.invalid/live.flv?sign=secret#private';
+  const secondUrl = 'https://example.invalid/live.flv?sign=second-secret';
+  const detected = t.mock.fn();
+  const collector = new StreamCollector(detected);
+  collector.addFromResponse(url, 'video/x-flv');
+  collector.addFromResponse(secondUrl, 'video/x-flv');
+
+  assert.deepEqual(collector.getFlvUrls(), [url, secondUrl]);
+  assert.equal(detected.mock.callCount(), 2);
+  assert.equal(log.mock.callCount(), 1);
+  assert.doesNotMatch(log.mock.calls[0].arguments.join(' '), /secret|private/);
+});
+
 test('watch waits between complete polls and skips remaining rooms after stop', async (t) => {
   const timers = new Set();
   t.mock.method(globalThis, 'setTimeout', (callback, interval) => {
@@ -231,6 +272,25 @@ test('watch handles SIGTERM during its first poll without starting recordings', 
   assert.equal(process.listenerCount('SIGTERM'), initialSignalListeners);
 });
 
+test('watch sends the Cookie from a file with room status requests', async (t) => {
+  const file = await configFile(t, { api: { cookies: 'session=config', proxy: null } });
+  const cookiesFile = join(dirname(file), 'cookie.txt');
+  await writeFile(cookiesFile, 'session=file\n');
+  const request = deferred();
+  t.mock.method(axios, 'get', async (_url, options) => {
+    request.resolve(options.headers.Cookie);
+    return { status: 200, data: { data: { data: [{ status: 4 }] } } };
+  });
+
+  const watching = watchRooms({ file, cookiesFile });
+  try {
+    assert.equal(await Promise.race([watching, request.promise]), 'session=file');
+  } finally {
+    process.emit('SIGTERM');
+    await watching;
+  }
+});
+
 test('watch recovers a failed recording while the same room stays live', async (t) => {
   const file = await configFile(t, {
     recording: { quality: 'origin', reconnect: false, retryDelay: 1000 },
@@ -277,6 +337,61 @@ test('watch recovers a failed recording while the same room stays live', async (
     const output = await Promise.race([watching, recorded.promise, sleep(300).then(() => null)]);
     assert.ok(output, 'watch should recover on the next live poll after cooldown');
     await access(output);
+  } finally {
+    process.emit('SIGTERM');
+    await watching;
+  }
+});
+
+test('watch falls back to browser recording until the API confirms the room is offline', async (t) => {
+  const file = await configFile(t, { mode: 'hybrid' });
+  let nextPoll = deferred();
+  t.mock.method(globalThis, 'setTimeout', (callback) => {
+    nextPoll.resolve(callback);
+    return callback;
+  });
+  t.mock.method(globalThis, 'clearTimeout', () => {});
+  let polls = 0;
+  t.mock.method(axios, 'get', async () => {
+    const data = ++polls < 3 ? '' : { data: { data: [{ status: 4 }] } };
+    return { status: 200, data };
+  });
+  const launch = t.mock.method(BrowserController.prototype, 'launch', async () => {});
+  t.mock.method(BrowserController.prototype, 'navigateToLive', async () => {});
+  t.mock.method(BrowserController.prototype, 'extractPageMetadata', async () => ({
+    anchorName: 'host', title: 'title',
+  }));
+  t.mock.method(BrowserController.prototype, 'waitForStream', async () => [
+    'https://example.invalid/live.flv',
+  ]);
+  t.mock.method(BrowserController.prototype, 'close', async () => {});
+  const recorded = deferred();
+  const stopped = deferred();
+  const stop = t.mock.method(FlvRecorder.prototype, 'stop', async () => stopped.resolve());
+  t.mock.method(FlvRecorder.prototype, 'record', async (url, filename) => {
+    const output = join(dirname(file), filename);
+    await writeFile(output, 'recorded stream');
+    recorded.resolve(url);
+    await stopped.promise;
+    return output;
+  });
+
+  const watching = watchRooms({ file });
+  try {
+    const url = await Promise.race([watching, recorded.promise, sleep(500).then(() => null)]);
+    assert.equal(url, 'https://example.invalid/live.flv');
+
+    let poll = await nextPoll.promise;
+    nextPoll = deferred();
+    poll();
+    poll = await nextPoll.promise;
+    assert.equal(launch.mock.callCount(), 1, 'an unknown status must not start a second task');
+    assert.equal(stop.mock.callCount(), 0, 'an unknown status must not stop the recording');
+
+    nextPoll = deferred();
+    poll();
+    await nextPoll.promise;
+    assert.equal(stop.mock.callCount(), 1, 'confirmed offline must stop the fallback recording');
   } finally {
     process.emit('SIGTERM');
     await watching;
@@ -419,6 +534,11 @@ test('reports API access denial as an authentication failure', async (t) => {
     throw Object.assign(new Error('request not authorized'), { response });
   });
   await assert.rejects(new DouyinApi().getRoomInfo('123'), /API 请求被拒绝/);
+});
+
+test('distinguishes an empty live API response from an invalid JSON shape', async (t) => {
+  t.mock.method(axios, 'get', async () => ({ status: 200, data: '' }));
+  await assert.rejects(new DouyinApi().getRoomInfo('123'), /HTTP 200.*空响应/);
 });
 
 test('stopping a browser probe closes its active navigation', async (t) => {

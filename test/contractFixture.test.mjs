@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer';
 import { test } from 'node:test';
 import { MEDIA_CDN_URL, parseVideoDetails } from '../dist/download/douyinVideoDetails.js';
 import { selectTracks } from '../dist/download/quality.js';
-import { checkCdnPattern, checkContractFixture } from '../dist/cli/handlers/doctorHandler.js';
+import { checkCdnPattern, checkChromium, checkContractFixture } from '../dist/cli/handlers/doctorHandler.js';
 
 const FIXTURE = 'test/fixtures/aweme-detail.json';
 
@@ -37,10 +37,23 @@ test('doctor reports the fixture and CDN pattern as healthy', async () => {
   assert.match(fixture.detail, /条候选流/);
 });
 
-test('doctor warns instead of failing when the fixture is missing', async () => {
+test('doctor fails when an explicitly selected fixture is missing', async () => {
   const missing = await checkContractFixture('test/fixtures/__missing__.json');
-  assert.equal(missing.status, 'warn');
+  assert.equal(missing.status, 'fail');
   assert.match(missing.detail, /fixture:record/);
+});
+
+test('doctor does not pass a browser that cannot launch', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'dy-capture-doctor-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const executable = join(directory, 'chrome');
+  await writeFile(executable, '');
+  t.mock.method(puppeteer, 'executablePath', () => executable);
+  t.mock.method(puppeteer, 'launch', async () => { throw new Error('cannot launch'); });
+
+  const result = await checkChromium();
+  assert.equal(result.status, 'fail');
+  assert.match(result.detail, /cannot launch/);
 });
 
 test('records a fixture without raw source or media URL secrets', async (t) => {

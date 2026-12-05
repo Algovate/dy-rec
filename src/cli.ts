@@ -32,11 +32,31 @@ registerBatchCommand(program);
 registerDownloadCommand(program);
 registerDoctorCommand(program);
 
+program
+  .command('help [command]')
+  .description('Display help for a command')
+  .action((commandName?: string) => {
+    if (!commandName) {
+      program.outputHelp();
+      return;
+    }
+    const command = program.commands.find(
+      (entry) => entry.name() === commandName || entry.aliases().includes(commandName)
+    );
+    if (!command) {
+      return program.error(`error: unknown command '${commandName}'. See --help.`, {
+        code: 'commander.unknownCommand',
+      });
+    }
+    command.outputHelp();
+  });
+
 program.exitOverride();
 // 子命令需要单独覆盖，否则其参数错误仍会直接 process.exit(1)
 for (const command of program.commands) command.exitOverride();
 
-void program.parseAsync(process.argv).catch((error: unknown) => {
+const args = process.argv.length === 2 ? [...process.argv, '--help'] : process.argv;
+void program.parseAsync(args).catch((error: unknown) => {
   const commanderCode = (error as { code?: string }).code;
 
   // help/version 已由 commander 输出，不算失败

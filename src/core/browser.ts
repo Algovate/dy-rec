@@ -6,6 +6,7 @@ import { matchesStreamPattern } from '../utils/urlFilter.js';
 import { extractMetadata, PageMetadata } from '../utils/metadataExtractor.js';
 import { douyinPageCookies } from '../utils/cookies.js';
 import { Logger } from '../utils/logger.js';
+import { redactUrlQuery } from '../utils/streamUrl.js';
 
 export interface BrowserControllerOptions {
   headless?: boolean;
@@ -390,7 +391,7 @@ export class BrowserController {
     this.page.on('websocket', (ws: any) => {
       try {
         const url = ws.url();
-        console.log(`[Browser] WebSocket connected: ${url}`);
+        Logger.verbose(`[Browser] WebSocket connected: ${redactUrlQuery(url)}`);
 
         ws.on('framereceived', (event: any) => {
           try {
@@ -466,7 +467,6 @@ export class BrowserController {
 
           if (url && matchesStreamPattern(url)) {
             (window as any).__detectedStreamUrl = url;
-            console.log('[Stream Detected] From Fetch:', url);
           }
           return originalFetch.call(this, input, init);
         };
@@ -483,7 +483,6 @@ export class BrowserController {
           const urlStr = typeof url === 'string' ? url : url.toString();
           if (urlStr && matchesStreamPattern(urlStr)) {
             (window as any).__detectedStreamUrl = urlStr;
-            console.log('[Stream Detected] From XHR:', urlStr);
           }
           return originalOpen.call(this, method, url, async ?? true, username, password);
         };

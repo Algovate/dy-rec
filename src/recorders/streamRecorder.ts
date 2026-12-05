@@ -1,6 +1,7 @@
 import ffmpeg from 'fluent-ffmpeg';
 import path from 'node:path';
 import { Logger } from '../utils/logger.js';
+import { redactUrlQuery } from '../utils/streamUrl.js';
 import {
   BaseRecorder,
   type BaseRecorderOptions,
@@ -44,7 +45,7 @@ export abstract class StreamRecorder extends BaseRecorder {
       this.isRecording = true;
       this.startTime = Date.now();
 
-      Logger.verbose(`${label} Starting recording from: ${streamUrl}`);
+      Logger.verbose(`${label} Starting recording from: ${redactUrlQuery(streamUrl)}`);
       Logger.verbose(`${label} Output file: ${outputPath}`);
 
       const inputOptions = isHls ? getHlsInputOptions(cookies) : getStreamInputOptions(cookies);

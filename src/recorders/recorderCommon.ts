@@ -1,6 +1,7 @@
 import type { FfmpegCommand } from 'fluent-ffmpeg';
 import * as path from 'path';
 import { FFMPEG_TIMEOUT, FFMPEG_RW_TIMEOUT } from '../constants.js';
+import { redactUrlQuery } from '../utils/streamUrl.js';
 import type { ProgressInfo, RecordingOptions, OutputFormat } from './baseRecorder.js';
 
 export interface FfmpegProgress {
@@ -165,9 +166,9 @@ export function setupFfmpegHandlers(
   if (callbacks.onError) {
     command.on('error', (err: Error, _stdout: string, stderr: string) => {
       if (callbacks.onError) {
-        const message = redactFfmpegCookies(err.message, options.cookies);
+        const message = redactFfmpegDiagnostics(err.message, options.cookies);
         const error = message === err.message ? err : new Error(message);
-        callbacks.onError(error, redactFfmpegCookies(stderr || '', options.cookies));
+        callbacks.onError(error, redactFfmpegDiagnostics(stderr || '', options.cookies));
       }
     });
   }
@@ -175,7 +176,7 @@ export function setupFfmpegHandlers(
   return command;
 }
 
-function redactFfmpegCookies(text: string, cookies?: string): string {
+function redactFfmpegDiagnostics(text: string, cookies?: string): string {
   const redacted = text.replace(/\bCookie:[ \t]*[^\r\n]*/gi, 'Cookie: [redacted]');
-  return cookies ? redacted.replaceAll(cookies, '[redacted]') : redacted;
+  return redactUrlQuery(cookies ? redacted.replaceAll(cookies, '[redacted]') : redacted);
 }

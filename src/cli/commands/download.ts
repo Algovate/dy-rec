@@ -67,8 +67,17 @@ export function registerDownloadCommand(program: Command): void {
         options: Omit<BatchDownloadOptions, 'urls' | 'cookies'> & {
           cookies?: string;
           cookiesFile?: string;
-        }
+        },
+        command: Command
       ) => {
+        if (
+          !urls.length &&
+          Object.keys(options).every((key) => command.getOptionValueSource(key) !== 'cli')
+        ) {
+          command.outputHelp();
+          return;
+        }
+
         const { cookies: inlineCookies, cookiesFile, file, json, ...batchOptions } = options;
         let targets = urls;
 

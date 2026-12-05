@@ -25,6 +25,7 @@ export class StreamCollector {
   private flvUrls: Set<string> = new Set();
   private hlsUrls: Set<string> = new Set();
   private dashUrls: Set<string> = new Set();
+  private reportedTypes = new Set<StreamType>();
   private onStreamDetected?: (type: string, url: string) => void;
 
   constructor(onStreamDetected?: (type: string, url: string) => void) {
@@ -104,7 +105,10 @@ export class StreamCollector {
     }
 
     if (added && this.onStreamDetected) {
-      console.log(`[Stream Detected] ${type.toUpperCase()}: ${url}`);
+      if (!this.reportedTypes.has(type)) {
+        this.reportedTypes.add(type);
+        console.log(`[Stream Detected] ${type.toUpperCase()}`);
+      }
       this.onStreamDetected(type, url);
     }
   }
@@ -193,5 +197,6 @@ export class StreamCollector {
     this.flvUrls.clear();
     this.hlsUrls.clear();
     this.dashUrls.clear();
+    this.reportedTypes.clear();
   }
 }

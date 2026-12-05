@@ -109,17 +109,18 @@ node dist/cli.js batch [-c <path>]
 ## `watch`：持续监控
 
 ```bash
-node dist/cli.js watch [-c <path>] [-i <seconds>]
+node dist/cli.js watch [-c <path>] [-i <seconds>] [--cookies-file <path>]
 ```
 
 | 选项 | 说明 |
 |---|---|
 | `-c, --config <path>` | 配置文件路径 |
 | `-i, --interval <seconds>` | 检查间隔；命令行优先于配置，默认 60 秒 |
+| `--cookies-file <path>` | 读取单行 Cookie，覆盖 `api.cookies`，供轮询和录制使用 |
 
-`watch` 始终通过直播 API 判断房间是否开播。配置中的 `mode` 控制任务入队后的探流方式，即使设为 `browser`，也仍需先由 API 确认开播。轮询需要登录态时，在[配置文件](configuration.md#api)中设置 `api.cookies`。
+`watch` 优先通过直播 API 判断房间状态。如果 API 无法确认状态，`hybrid` 和 `browser` 模式会把空闲房间加入录制队列，用浏览器探流，找到直播流后开始录制。`api` 模式继续等待 API 确认。轮询需要登录态时，可用 `--cookies-file` 提供 Cookie，也可在[配置文件](configuration.md#api)中设置 `api.cookies`。
 
-每轮检查结束后才开始等待下一轮。房间仍在线、没有活动或待执行的任务时，`watch` 会在 `recording.retryDelay` 结束后的下一轮检查重新排队。确认下播会停止对应任务，查询失败或未知状态会保留最近一次确认结果。
+每轮检查结束后才开始等待下一轮。房间仍在线、没有活动或待执行的任务时，`watch` 会在 `recording.retryDelay` 结束后的下一轮检查重新排队。确认下播会停止对应任务。查询失败或浏览器未找到直播流时，状态仍为未知，已有录制任务继续运行。
 
 ## Cookie 与环境变量
 

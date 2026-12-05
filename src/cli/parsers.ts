@@ -50,11 +50,14 @@ export function recordRoom(value: string): string {
   }
   if (
     /^(?:https?:\/\/)?v\.douyin\.com\//i.test(input) ||
-    (/^[\w-]+$/.test(input) && /[a-z]/i.test(input))
+    (/^[\w-]{8,}$/.test(input) && /[a-z]/i.test(input) && /\d/.test(input))
   ) {
     throw new InvalidArgumentError(
       '录制直播需要数字房间 ID 或 live.douyin.com 直播间链接。短视频请使用 download <完整链接>。'
     );
+  }
+  if (/^[a-z][\w-]*$/i.test(input)) {
+    throw new InvalidArgumentError(`Unknown command '${input}'. See --help.`);
   }
   try {
     extractRoomId(input);

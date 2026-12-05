@@ -4,6 +4,7 @@ import { RecordingSession, type RecordingOutcome } from './recordingSession.js';
 import type { AppConfig, VideoQuality } from '../config/configManager.js';
 import {
   DEFAULT_RECORDINGS_DIR,
+  DEFAULT_FORMAT,
   DEFAULT_RECONNECT_MAX_RETRIES,
   DEFAULT_RECONNECT_RETRY_DELAY,
   DEFAULT_SEGMENT_DURATION,
@@ -55,15 +56,19 @@ export class TaskManager {
         proxy: config.api?.proxy,
       },
       outputDir: config.output?.dir || DEFAULT_RECORDINGS_DIR,
-      format: config.output?.format ?? 'mp4',
+      format: config.output?.format ?? DEFAULT_FORMAT,
       duration: options.duration,
       segmentDuration: config.output?.segmentEnabled
         ? config.output.segmentDuration || DEFAULT_SEGMENT_DURATION
         : undefined,
-      maxRetries: config.recording?.reconnect
-        ? (config.recording.maxRetries ?? DEFAULT_RECONNECT_MAX_RETRIES)
-        : 0,
+      maxRetries:
+        config.recording?.reconnect !== false
+          ? (config.recording?.maxRetries ?? DEFAULT_RECONNECT_MAX_RETRIES)
+          : 0,
       retryDelay: config.recording?.retryDelay ?? DEFAULT_RECONNECT_RETRY_DELAY,
+      onAttempt: (outputPath) => {
+        console.log(chalk.cyan(`[Recording] 房间 ${roomId} 正在启动录制: ${outputPath}`));
+      },
     });
     const result = this.limit(async () => {
       const { outcome, error, artifacts } = await task.run();

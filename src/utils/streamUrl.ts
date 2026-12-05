@@ -7,6 +7,10 @@ import axios from 'axios';
 
 export type StreamType = 'flv' | 'm3u8' | 'other';
 
+export function redactUrlQuery(text: string): string {
+  return text.replace(/(\b(?:https?|wss?):\/\/[^\s"'<>?#]+)[?#][^\s"'<>]*/gi, '$1');
+}
+
 /**
 
  * Convert HTTP URL to HTTPS

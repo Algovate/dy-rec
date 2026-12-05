@@ -199,7 +199,7 @@ test(
   }
 );
 
-test('FFmpeg error diagnostics redact the Cookie before logging or rejection', () => {
+test('FFmpeg error diagnostics redact cookies and signed URLs before logging or rejection', () => {
   const command = new EventEmitter();
   let diagnostic;
   setupFfmpegHandlers(
@@ -213,15 +213,15 @@ test('FFmpeg error diagnostics redact the Cookie before logging or rejection', (
   );
   command.emit(
     'error',
-    new Error('Unrecognized option: sessionid=example-secret'),
+    new Error('Unrecognized option: sessionid=example-secret for https://example.invalid/live.flv?sign=example-signature'),
     '',
-    'Cookie: sessionid=example-secret\r\nHTTP error 403 Forbidden'
+    'Cookie: sessionid=example-secret\r\nHTTP error 403 Forbidden https://example.invalid/live.flv?sign=example-signature'
   );
 
   assert.match(diagnostic.error.message, /Unrecognized option/);
-  assert.doesNotMatch(diagnostic.error.message, /example-secret/);
+  assert.doesNotMatch(diagnostic.error.message, /example-secret|example-signature/);
   assert.match(diagnostic.stderr, /403 Forbidden/);
-  assert.doesNotMatch(diagnostic.stderr, /example-secret/);
+  assert.doesNotMatch(diagnostic.stderr, /example-secret|example-signature/);
 });
 
 function probe(filePath) {
