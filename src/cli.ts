@@ -11,10 +11,13 @@ import { getErrorMessage, getExitCode } from './utils/errors.js';
 import { Logger } from './utils/logger.js';
 import { writeCliError } from './cli/output.js';
 
-const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
+const { name, version } = createRequire(import.meta.url)('../package.json') as {
+  name: string;
+  version: string;
+};
 
 const program = new Command()
-  .name('dy-rec')
+  .name(name)
   .description('Record Douyin live streams and download Douyin videos')
   .version(version)
   .option('-v, --verbose', 'Show detailed debug information')

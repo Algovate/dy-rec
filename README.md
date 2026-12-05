@@ -1,4 +1,4 @@
-# dy-rec
+# dy-capture
 
 抖音直播录制与短视频下载命令行工具。
 
@@ -18,17 +18,17 @@
 ## 安装
 
 ```bash
-git clone git@github.com:Algovate/dy-rec.git
-cd dy-rec
+git clone git@github.com:Algovate/dy-rec.git dy-capture
+cd dy-capture
 npm install
 npm run build
 ```
 
-可选：全局链接后可直接使用 `dy-rec` 命令。
+可选：全局链接后可直接使用 `dy-capture` 命令。
 
 ```bash
 npm link
-dy-rec --version
+dy-capture --version
 ```
 
 ## 60 秒上手

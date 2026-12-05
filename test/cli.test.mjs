@@ -12,6 +12,19 @@ function runCli(...args) {
   return { status: result.status, output: result.stdout + result.stderr };
 }
 
+test('the npm package and CLI use dy-capture as their sole name', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.name, 'dy-capture');
+  assert.deepEqual(Object.keys(pkg.bin), ['dy-capture']);
+  assert.equal(lock.name, pkg.name);
+  assert.equal(lock.packages[''].name, pkg.name);
+  assert.deepEqual(Object.keys(lock.packages[''].bin), ['dy-capture']);
+  const help = runCli('--help');
+  assert.equal(help.status, 0);
+  assert.match(help.output, /^Usage: dy-capture\b/);
+});
+
 test('CLI version follows the package and the existing aliases resolve', () => {
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.deepEqual(runCli('--version'), { status: 0, output: version + '\n' });

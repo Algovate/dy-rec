@@ -25,7 +25,7 @@ function deferred() {
 }
 
 async function configFile(t, overrides = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'dy-rec-config-'));
+  const dir = await mkdtemp(join(tmpdir(), 'dy-capture-config-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, 'config.json');
   await writeFile(

@@ -65,7 +65,7 @@ node dist/cli.js download 'https://v.douyin.com/xxxxxx/'
 node dist/cli.js <command> [options]
 
 # 全局安装或 npm link 之后
-dy-rec <command> [options]
+dy-capture <command> [options]
 ```
 
 **npm 参数规则**：位置参数可直接传给脚本（如 `npm start 379595210124`）；以 `-` 开头的参数需要用 `--` 分隔，避免被 npm 自身解析，例如 `npm start -- --verbose 379595210124`。

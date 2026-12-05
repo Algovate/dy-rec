@@ -15,7 +15,7 @@ import { AppError, classifyDownloadError, getExitCode } from '../dist/utils/erro
 import { writeDownloadMetadata } from '../dist/utils/metadataWriter.js';
 
 async function tempDir(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'dy-rec-json-'));
+  const directory = await mkdtemp(join(tmpdir(), 'dy-capture-json-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }

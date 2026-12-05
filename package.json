@@ -1,11 +1,11 @@
 {
-  "name": "dy-rec",
+  "name": "dy-capture",
   "version": "0.2.0",
-  "description": "A tool to record/download Douyin live streams",
+  "description": "Record Douyin live streams and download Douyin videos",
   "main": "dist/cli.js",
   "type": "module",
   "bin": {
-    "dy-rec": "./dist/cli.js"
+    "dy-capture": "./dist/cli.js"
   },
   "scripts": {
     "build": "tsc",

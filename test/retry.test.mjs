@@ -11,7 +11,7 @@ import { ffmpegBinary, ffprobeBinary } from '../dist/utils/binaries.js';
 import { AppError } from '../dist/utils/errors.js';
 
 async function fixture(t, handler) {
-  const directory = await mkdtemp(join(tmpdir(), 'dy-rec-retry-test-'));
+  const directory = await mkdtemp(join(tmpdir(), 'dy-capture-retry-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
 
   const server = createServer(handler);
@@ -45,7 +45,7 @@ test('retries transient transfer failures and eventually succeeds', { timeout: 1
       response.writeHead(500).end('boom');
       return;
     }
-    response.writeHead(200, { 'content-length': 9 }).end('dy-rec-ok');
+    response.writeHead(200, { 'content-length': 9 }).end('media-ok!');
   });
 
   stubCapture(t, url + '/media');
@@ -57,7 +57,7 @@ test('retries transient transfer failures and eventually succeeds', { timeout: 1
 
   assert.equal(result.success, true, result.error);
   assert.equal(result.verified, true);
-  assert.equal(await readFile(file, 'utf8'), 'dy-rec-ok');
+  assert.equal(await readFile(file, 'utf8'), 'media-ok!');
   assert.equal(attempts, 3);
 });
 
@@ -150,7 +150,7 @@ test('does not retry deterministic capture errors', async (t) => {
     throw new AppError('链接无法解析', 'INVALID_INPUT');
   });
 
-  const directory = await mkdtemp(join(tmpdir(), 'dy-rec-no-retry-'));
+  const directory = await mkdtemp(join(tmpdir(), 'dy-capture-no-retry-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
 
   const result = await new VideoDownloader({ retries: 2 }).download(
@@ -232,7 +232,7 @@ test('cleanup errors preserve the outcome of a published or failed transfer', as
   });
   const remove = fs.rm;
   t.mock.method(fs, 'rm', (file, options) => {
-    if (file.startsWith(join(directory, '.dy-rec-'))) throw new Error('temporary cleanup failed');
+    if (file.startsWith(join(directory, '.dy-capture-'))) throw new Error('temporary cleanup failed');
     return remove(file, options);
   });
   t.mock.method(VideoDownloader.prototype, 'captureVideoUrl', async (pageUrl) => ({

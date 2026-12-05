@@ -1,6 +1,6 @@
 # 配置说明
 
-配置文件供 `batch` 和 `watch` 使用。`record` 和 `download` 接受命令行参数，并支持通过 `DY_REC_COOKIES` 提供 Cookie。
+配置文件供 `batch` 和 `watch` 使用。`record` 和 `download` 接受命令行参数，并支持通过 `DY_CAPTURE_COOKIES` 提供 Cookie。
 
 ## 位置与加载规则
 

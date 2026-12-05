@@ -159,7 +159,9 @@ export async function writeDownloadMetadata(
     };
 
     const metadataPath = getMetadataPath(videoPath);
-    const temporaryDir = await fs.mkdtemp(path.join(path.dirname(metadataPath), '.dy-rec-meta-'));
+    const temporaryDir = await fs.mkdtemp(
+      path.join(path.dirname(metadataPath), '.dy-capture-meta-')
+    );
     try {
       const temporaryPath = path.join(temporaryDir, 'metadata.json');
       await fs.writeFile(temporaryPath, JSON.stringify(fullMetadata, null, 2), 'utf-8');

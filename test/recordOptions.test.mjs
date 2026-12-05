@@ -22,7 +22,7 @@ test(
     timeout: 15000,
   },
   async (t) => {
-    const tempDir = await mkdtemp(path.join(tmpdir(), 'dy-rec-record-test-'));
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'dy-capture-record-test-'));
     t.after(() => rm(tempDir, { recursive: true, force: true }));
     const fixture = path.join(tempDir, 'sample.flv');
     execFileSync('ffmpeg', [
@@ -244,7 +244,7 @@ function assertDuration(info, seconds) {
 }
 
 test('single-room recovery re-resolves the stream and uses the remaining duration', async (t) => {
-  const output = await mkdtemp(path.join(tmpdir(), 'dy-rec-session-'));
+  const output = await mkdtemp(path.join(tmpdir(), 'dy-capture-session-'));
   t.after(() => rm(output, { recursive: true, force: true }));
   const URLs = ['https://example.invalid/expired.flv', 'https://example.invalid/fresh.flv'];
   let detected = 0;

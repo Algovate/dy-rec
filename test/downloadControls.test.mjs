@@ -10,7 +10,7 @@ import { VideoDownloader } from '../dist/download/videoDownloader.js';
 import { Logger } from '../dist/utils/logger.js';
 
 async function tempDir(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'dy-rec-controls-'));
+  const directory = await mkdtemp(join(tmpdir(), 'dy-capture-controls-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }

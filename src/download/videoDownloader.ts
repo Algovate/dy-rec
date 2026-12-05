@@ -156,7 +156,7 @@ export class VideoDownloader {
 
       // 下载文件（可重试，临时目录跨重试复用以便断点续传）
       const temporaryDir = await fs.promises.mkdtemp(
-        path.join(path.dirname(outputPath), '.dy-rec-')
+        path.join(path.dirname(outputPath), '.dy-capture-')
       );
       let fileSize: number;
       try {

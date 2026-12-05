@@ -12,7 +12,7 @@ import { loadVideoDetails } from '../dist/download/douyinVideoDetails.js';
 import { VideoDownloader } from '../dist/download/videoDownloader.js';
 
 async function localFixture(t, handler) {
-  const directory = await mkdtemp(join(tmpdir(), 'dy-rec-download-test-'));
+  const directory = await mkdtemp(join(tmpdir(), 'dy-capture-download-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
 
   const server = createServer(handler);

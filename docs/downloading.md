@@ -21,7 +21,7 @@ node dist/cli.js download <urls...> [options]
 | `--retries <count>` | 重试次数，取值 0–10 | `2` |
 | `--quiet` | stdout 只输出最终路径 | 否 |
 | `--json` | stdout 输出结构化 JSON | 否 |
-| `--cookies <cookies>` | Cookie 请求头，与 `--cookies-file` 互斥 | 读取 `DY_REC_COOKIES` |
+| `--cookies <cookies>` | Cookie 请求头，与 `--cookies-file` 互斥 | 读取 `DY_CAPTURE_COOKIES` |
 | `--cookies-file <path>` | 从文件读取单行 Cookie | — |
 
 `download` 的别名是 `d` 和 `get`。

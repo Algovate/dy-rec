@@ -29,13 +29,13 @@ node dist/cli.js <roomId> [options]
 | `-d, --duration <seconds>` | 总录制时长（含分段）；不填则录到直播结束 | — |
 | `--segment` | 启用分段录制 | 关闭 |
 | `--segment-duration <seconds>` | 分段时长；指定后自动启用分段 | 启用分段时 `3600` |
-| `--cookies <cookies>` | 抖音 Cookie 请求头 | 读取 `DY_REC_COOKIES` |
+| `--cookies <cookies>` | 抖音 Cookie 请求头 | 读取 `DY_CAPTURE_COOKIES` |
 | `--cookies-file <path>` | 从文件读取单行 Cookie，与 `--cookies` 互斥 | — |
 
 ### 检测模式
 
 - `hybrid`：API 优先，失败时回退浏览器（推荐）。回退到浏览器时使用自动画质。
-- `api`：仅使用 API。抖音 API 需要 Cookie，程序不内置默认 Cookie，需通过 `--cookies`、`--cookies-file` 或 `DY_REC_COOKIES` 提供。
+- `api`：仅使用 API。抖音 API 需要 Cookie，程序不内置默认 Cookie，需通过 `--cookies`、`--cookies-file` 或 `DY_CAPTURE_COOKIES` 提供。
 - `browser`：仅使用浏览器，自动选择画质；此时 `-q` 不生效。
 
 ### 输出格式
@@ -125,7 +125,7 @@ node dist/cli.js watch [-c <path>] [-i <seconds>]
 |---|---|
 | `--cookies-file <path>` | 最高优先级，读取文件内容并去除首尾空白 |
 | `--cookies <header>` | 与 `--cookies-file` 互斥 |
-| `DY_REC_COOKIES` | 以上两者都未提供时使用 |
+| `DY_CAPTURE_COOKIES` | 以上两者都未提供时使用 |
 
 命令行提供的 Cookie 必须是单行，可用于直播 API、浏览器探流和录制请求。
 

@@ -44,7 +44,7 @@ test('doctor warns instead of failing when the fixture is missing', async () => 
 });
 
 test('records a fixture without raw source or media URL secrets', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'dy-rec-fixture-'));
+  const directory = await mkdtemp(join(tmpdir(), 'dy-capture-fixture-'));
   const output = join(directory, 'detail.json');
   const argv = process.argv;
   process.argv = [

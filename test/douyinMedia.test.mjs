@@ -53,7 +53,7 @@ test('parses resolution from gear names and ignores unparsable ones', () => {
 });
 
 test('selects declared tracks and distinguishes media failures', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'dy-rec-media-test-'));
+  const dir = await mkdtemp(join(tmpdir(), 'dy-capture-media-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -169,7 +169,7 @@ test('selects declared tracks and distinguishes media failures', async (t) => {
 });
 
 test('degrades gracefully when ffprobe is unavailable but tracks are not split', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'dy-rec-no-ffprobe-'));
+  const dir = await mkdtemp(join(tmpdir(), 'dy-capture-no-ffprobe-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const media = 'http://127.0.0.1:1/video.mp4';
